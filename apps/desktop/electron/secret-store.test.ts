@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -79,6 +79,25 @@ describe("SafeStorageTokenCacheStore", () => {
 
       assert.equal(await store.read(), "");
       await assert.rejects(() => readFile(tokenPath), /ENOENT/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("replaces older cache files with encrypted owner-only files", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "openadminos-secret-store-replace-"));
+    const tokenPath = join(dir, "tokens.bin");
+    const store = new SafeStorageTokenCacheStore(tokenPath, {
+      loadSafeStorage: async () => fakeSafeStorage({ available: true }),
+    });
+    try {
+      await writeFile(tokenPath, "encrypted:previous-value");
+      if (process.platform !== "win32") await chmod(tokenPath, 0o644);
+
+      await store.write("replacement-value");
+      assert.equal(await store.read(), "replacement-value");
+      assert.deepEqual(await readdir(dir), ["tokens.bin"]);
+      if (process.platform !== "win32") assert.equal((await stat(tokenPath)).mode & 0o777, 0o600);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

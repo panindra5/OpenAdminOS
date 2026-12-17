@@ -209,6 +209,8 @@ const WELL_KNOWN_GRAPH_ENDPOINT_DOCS = new Map<string, EndpointDocLite>([
     "GET /users",
     endpointDoc("/users", "GET", ["User.Read.All", "Directory.Read.All"]),
   ],
+  // https://learn.microsoft.com/graph/api/user-get?view=graph-rest-1.0
+  ["GET /users/{id}", endpointDoc("/users/{id}", "GET", ["User.Read.All", "Directory.Read.All"])],
   [
     "PATCH /users/{id}",
     endpointDoc("/users/{id}", "PATCH", ["User.ReadWrite.All", "Directory.ReadWrite.All"]),

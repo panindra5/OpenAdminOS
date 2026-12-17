@@ -95,13 +95,14 @@ export class RetrievalIndex {
     } catch {
       return [];
     }
-    const k = Math.max(1, Math.min(options.k ?? 12, 50));
+    const k = Math.trunc(Math.max(1, Math.min(options.k ?? 12, 50)));
     const raw = await embedQuery(query);
     if (raw.length !== index.meta.dim) {
       throw new Error(
         `Query embedding has ${raw.length} dimensions but the index expects ${index.meta.dim}. The embedding model does not match the index.`,
       );
     }
+    if (Number.isNaN(k)) return [];
     // Cosine similarity does not depend on scale: dividing by the largest entry keeps a huge
     // but finite vector from overflowing its norm and scoring every passage as 0.
     let largest = 0;
@@ -113,16 +114,46 @@ export class RetrievalIndex {
 
     const dim = index.meta.dim;
     const count = index.chunks.length;
-    const scored: Array<{ i: number; score: number }> = new Array(count);
+    // Keep only the best k scores while scanning. Sorting every chunk made
+    // retrieval pay O(n log n) and allocate one object per passage, although
+    // callers can request at most 50 results.
+    const scored: Array<{ i: number; score: number }> = [];
+    const isWorse = (a: { i: number; score: number }, b: { i: number; score: number }) =>
+      a.score < b.score || (a.score === b.score && a.i > b.i);
     for (let i = 0; i < count; i += 1) {
       const off = i * dim;
       let dot = 0;
       for (let j = 0; j < dim; j += 1) dot += index.matrix[off + j]! * q[j]!;
       const denom = qNorm * (index.norms[i]! || 1);
-      scored[i] = { i, score: denom === 0 ? 0 : dot / denom };
+      const score = denom === 0 ? 0 : dot / denom;
+      if (scored.length < k) {
+        scored.push({ i, score });
+        let child = scored.length - 1;
+        while (child > 0) {
+          const parent = (child - 1) >> 1;
+          if (!isWorse(scored[child]!, scored[parent]!)) break;
+          [scored[child], scored[parent]] = [scored[parent]!, scored[child]!];
+          child = parent;
+        }
+        continue;
+      }
+      // Indices arrive in order, so a later tied score cannot replace an earlier one.
+      if (score <= scored[0]!.score) continue;
+      scored[0] = { i, score };
+      let parent = 0;
+      for (;;) {
+        const left = parent * 2 + 1;
+        const right = left + 1;
+        let worst = parent;
+        if (left < scored.length && isWorse(scored[left]!, scored[worst]!)) worst = left;
+        if (right < scored.length && isWorse(scored[right]!, scored[worst]!)) worst = right;
+        if (worst === parent) break;
+        [scored[parent], scored[worst]] = [scored[worst]!, scored[parent]!];
+        parent = worst;
+      }
     }
-    scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, k).map(({ i, score }) => ({
+    scored.sort((a, b) => b.score - a.score || a.i - b.i);
+    return scored.map(({ i, score }) => ({
       file: index.chunks[i]!.file,
       ...(index.chunks[i]!.title ? { title: index.chunks[i]!.title } : {}),
       text: index.chunks[i]!.text,
@@ -402,7 +433,7 @@ export function pullAdvice(base: string, model: string): string {
  * cover the address.
  */
 export function loopbackEndpoints(endpoint: string): string[] {
-  const refused = () => new Error("Refusing to embed a query against a non-loopback endpoint. Retrieval must stay local.");
+  const refused = () => new Error("Use an HTTP or HTTPS loopback address without credentials for the on-device model server. Retrieval must stay local.");
   let url: URL;
   try {
     url = new URL(endpoint);
@@ -479,6 +510,12 @@ export async function fetchLoopback(
   }
   throw new Error("No loopback address to try.");
 }
+
+/** The desktop's fetch adapter for model requests bound to this device. */
+export const fetchOnDeviceModel: typeof fetch = async (input, init) => {
+  const target = input instanceof Request ? input.url : String(input);
+  return (await fetchLoopback(target, "", init ?? {})).response;
+};
 
 /** Render retrieved passages for a prompt, keeping provenance attached. */
 export function formatRetrievedContext(chunks: readonly RetrievedChunk[]): string {

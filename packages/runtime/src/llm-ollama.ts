@@ -6,11 +6,13 @@ import type {
   RunLlmApi,
 } from "@openadminos/agent-sdk";
 import { ContextTooSmallError } from "@openadminos/agent-sdk";
-import { isRefusedRedirect, modelServerRedirect, redirectRefusedDetail } from "./llm-openai-compatible.js";
+import { isRefusedRedirect, modelServerRedirect, redirectRefusedDetail, rejectModelPromptRedirect, requireModelPromptTransport } from "./llm-openai-compatible.js";
 import { keepOllamaSize, keptOllamaRevision, ollamaRequestNumCtx, parseOllamaShow, readOllamaContextWindow, type OllamaShowContext } from "./ollama-context.js";
 import { checkPromptFit, DEFAULT_ANSWER_RESERVE_TOKENS } from "./prompt-fit.js";
 
 export interface OllamaProviderOptions {
+  /** The desktop transport for requests to a model server on this device. */
+  onDeviceFetch?: typeof fetch;
   /** Optional direct transport for image-bearing requests to the on-device server. */
   imageFetch?: typeof fetch;
   endpoint?: string;
@@ -103,7 +105,7 @@ export function createOllamaLlm(options: OllamaProviderOptions = {}): RunLlmApi 
       let capability = imageCapabilities.get(name);
       if (!capability) {
         const url = `${endpoint.replace(/\/$/, "")}/api/show`;
-        capability = fetch(url, {
+        capability = (options.onDeviceFetch ?? fetch)(url, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ model: name }),
@@ -151,6 +153,8 @@ export function createOllamaLlm(options: OllamaProviderOptions = {}): RunLlmApi 
       if (!model) {
         throw new Error("No Ollama model available. Pull a model with `ollama pull <model>`.");
       }
+      const url = `${endpoint.replace(/\/$/, "")}/api/chat`;
+      requireModelPromptTransport("Ollama", url);
       // The installed model the name resolves to: what is known about the
       // model is kept under it, while the request sends the name as given.
       // A newer version read that applied while the list was read decides.
@@ -187,7 +191,6 @@ export function createOllamaLlm(options: OllamaProviderOptions = {}): RunLlmApi 
       };
       const abortFromCaller = () => controller.abort();
       opts.signal?.addEventListener("abort", abortFromCaller, { once: true });
-      const url = `${endpoint.replace(/\/$/, "")}/api/chat`;
 
       const messages: { role: string; content: string; images?: string[] }[] = [];
       if (opts.system) {
@@ -270,17 +273,17 @@ export function createOllamaLlm(options: OllamaProviderOptions = {}): RunLlmApi 
         let response: Response;
         try {
           const sendImage = opts.images?.length ? options.imageFetch : undefined;
-          response = await (sendImage ?? fetch)(url, {
+          response = await (sendImage ?? options.onDeviceFetch ?? fetch)(url, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify(payload),
             signal: controller.signal,
-            redirect: opts.images?.length ? "error" : modelServerRedirect(url),
+            redirect: opts.images?.length ? "error" : "manual",
           });
         } catch (error) {
           throw abortError() ?? new Error(`Ollama not reachable at ${url}: ${describe(error)}`);
         }
-        if (isRefusedRedirect(response, url)) throw new Error(redirectRefusedDetail("Ollama", url));
+        rejectModelPromptRedirect(response, "Ollama", url);
         return response;
       };
       /** The body of a failed response; a stop or timeout while reading it keeps its own message. */

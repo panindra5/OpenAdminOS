@@ -21,6 +21,37 @@ import {
 import { readPendingIntent } from "../setup/pending-intent";
 
 describe("RunResult write confirmation", () => {
+  it("shows the current connected account and clarifies what approval does", async () => {
+    const run = createAwaitingConfirmationRun();
+    const bridge = makeMockBridge({}, createMockAppState({ runs: [run] }));
+    renderRoute(<RunResult />, { path: "/runs/:id", route: `/runs/${run.id}`, bridge });
+
+    expect(await screen.findByText(/Current connected account: admin@contoso\.example/)).toHaveTextContent(
+      "Approval covers the listed changes. Microsoft Graph checks this account’s permissions when the app applies them.",
+    );
+  });
+
+  it("does not show a Graph write account note for read-only runs", async () => {
+    const run = createAwaitingConfirmationRun();
+    const bridge = makeMockBridge({}, createMockAppState({
+      runs: [run],
+      installedAgents: [createMockAgent({ mode: "read" })],
+    }));
+    renderRoute(<RunResult />, { path: "/runs/:id", route: `/runs/${run.id}`, bridge });
+
+    expect(await screen.findByText(/Microsoft Graph write/)).toBeInTheDocument();
+    expect(screen.queryByText(/Current connected account:/)).not.toBeInTheDocument();
+  });
+
+  it("does not show a Graph write account note for system proposals", async () => {
+    const run = createAwaitingConfirmationRun({ origin: "baseline-rollback" });
+    const bridge = makeMockBridge({}, createMockAppState({ runs: [run] }));
+    renderRoute(<RunResult />, { path: "/runs/:id", route: `/runs/${run.id}`, bridge });
+
+    expect(await screen.findByText(/Microsoft Graph write/)).toBeInTheDocument();
+    expect(screen.queryByText(/Current connected account:/)).not.toBeInTheDocument();
+  });
+
   it("renders the hardener before and after rows and the expiry warning before typed confirmation", async () => {
     const plan = buildPlan(contosoHardenerEvidence(), contosoHardenerSettings);
     const run = createAwaitingConfirmationRun({ agentSlug: "intune-rbac-hardener", plan });

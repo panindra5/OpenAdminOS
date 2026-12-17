@@ -910,11 +910,16 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
     // most honest signal admins can audit against.
     const targetId = request.path;
     if (ctx.realWrites) {
-      await ctx.graph.request({
+      const revokeSessions = request.method === "POST" && /^\/users\/[0-9a-f-]+\/revokeSignInSessions\/?$/i.test(request.path);
+      const response = await ctx.graph.request({
         method: request.method,
         path: request.path,
         body: request.body,
+        ...(revokeSessions ? { headers: { "Content-Type": "application/json" } } : {}),
       });
+      if (revokeSessions && response && typeof response === "object" && (response as { value?: unknown }).value === false) {
+        throw new Error("Microsoft Graph reported that session revocation was not completed. Check the user's sessions and permissions before retrying.");
+      }
       return { outcome: "real", targetId };
     }
     return { outcome: "simulated", targetId };
@@ -1218,6 +1223,30 @@ async function runTransformSkill(
   const kind = settings.kind;
 
   switch (kind) {
+    case "directory-user-id": {
+      const value = settings.source;
+      if (typeof value !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
+        throw new Error("Select one user from the active organization's directory before starting this agent. Nothing was changed.");
+      }
+      return value.toLowerCase();
+    }
+    case "directory-user-record": {
+      const row = settings.source;
+      const expectedId = settings.userId;
+      if (!row || typeof row !== "object" || Array.isArray(row) || typeof expectedId !== "string") {
+        throw new Error("The selected user could not be verified. Select the user again. Nothing was changed.");
+      }
+      const user = row as Record<string, unknown>;
+      if (typeof user.id !== "string" || user.id.toLowerCase() !== expectedId ||
+          typeof user.displayName !== "string" || !user.displayName.trim() ||
+          typeof user.userPrincipalName !== "string" || !user.userPrincipalName.trim()) {
+        throw new Error("The selected user's identity could not be verified. Select the user again. Nothing was changed.");
+      }
+      if (user.userType !== "Member") {
+        throw new Error("This action is available only for member users. External users must sign out through their home organization. Nothing was changed.");
+      }
+      return [{ id: expectedId, displayName: user.displayName, userPrincipalName: user.userPrincipalName }];
+    }
     case "group-by-age":
       return transformGroupByAge(skill.id, settings, ctx);
     case "filter-by-age":

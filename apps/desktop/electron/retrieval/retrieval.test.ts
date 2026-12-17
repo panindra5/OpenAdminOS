@@ -101,6 +101,22 @@ describe("local documentation retrieval", () => {
     }
   });
 
+  it("keeps earlier index chunks first when top-k scores tie", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "openadminos-retrieval-"));
+    try {
+      await writeIndex(dir, [[1, 0], [1, 0], [0, 1], [1, 0]], [
+        { file: "first.md", text: "first" },
+        { file: "second.md", text: "second" },
+        { file: "other.md", text: "other" },
+        { file: "fourth.md", text: "fourth" },
+      ]);
+      const hits = await new RetrievalIndex(dir).retrieve("question", async () => [1, 0], { k: 2 });
+      assert.deepEqual(hits.map(hit => hit.file), ["first.md", "second.md"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("reports an unavailable status and returns [] when the index is missing", async () => {
     const dir = await mkdtemp(join(tmpdir(), "openadminos-retrieval-"));
     try {

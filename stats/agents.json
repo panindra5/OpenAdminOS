@@ -72,6 +72,10 @@
     "intune-rbac-hardener": {
       "installs": 1,
       "installs7d": 0
+    },
+    "revoke-user-sessions": {
+      "installs": 0,
+      "installs7d": 0
     }
   }
 }

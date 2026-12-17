@@ -1,0 +1,16 @@
+{
+  "extends": "./.hutch/devkit/tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "ignoreDeprecations": "6.0",
+    "types": ["bun", "node", "vite/client"]
+  },
+  "include": ["*.ts", "*.tsx", "../../../packages/runtime/src/index.ts", "../../../packages/runtime/src/mxc-sdk.d.ts"]
+}

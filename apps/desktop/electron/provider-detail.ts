@@ -2,6 +2,7 @@ import { isOllamaCloudModel } from "../src/shared/model-fit.js";
 import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { fetchOnDeviceModel } from "./retrieval/retrieval.js";
 
 import {
   classifyOllamaEndpoint,
@@ -126,7 +127,7 @@ export async function readLocalOllamaModelCloud(model: string, address = resolve
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), OLLAMA_TAGS_TIMEOUT_MS);
   try {
-    const response = await fetchLocal(`${endpoint}/api/tags`, { signal: controller.signal });
+    const response = await fetchOnDeviceModel(`${endpoint}/api/tags`, { signal: controller.signal });
     if (!response.ok) return undefined;
     const payload = (await response.json()) as OllamaTagsResponse;
     const entry = payload.models?.find((candidate) => (candidate.name ?? candidate.model) === model);

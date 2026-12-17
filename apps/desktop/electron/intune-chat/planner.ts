@@ -1610,8 +1610,9 @@ export function matchAgentsToQuestion(
   // Include them only when the admin names the agent, so discovery does not
   // change ranking for general tenant questions.
   const candidates = agents.filter(agent =>
-    agent.mode !== "write" || agent.execution?.kind !== "script" ||
-    lower.includes(agent.name.toLowerCase()) || lower.includes(agent.slug.toLowerCase()),
+    (agent.slug !== "revoke-user-sessions" || /\bsessions?\b/.test(lower) || lower.includes(agent.slug.toLowerCase())) &&
+    (agent.mode !== "write" || agent.execution?.kind !== "script" ||
+    lower.includes(agent.name.toLowerCase()) || lower.includes(agent.slug.toLowerCase())),
   );
   const writeIntentTerms = [...WRITE_INTENT_TERMS].filter((term) =>
     matchesWriteIntentTerm(lower, term),

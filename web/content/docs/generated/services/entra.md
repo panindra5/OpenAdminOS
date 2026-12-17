@@ -109,6 +109,7 @@ Agents may declare these. They are never requested when a tenant is connected, o
 | --- | --- |
 | `Directory.Read.All` | Reads broad directory data. Never requested at connect, only when an agent that declares it runs. |
 | `User.ReadWrite.All` | Changes users. Requested only when a write agent that declares it runs. |
+| `User.RevokeSessions.All` | Revokes user sign-in sessions. Requested only when a write agent that declares it runs. |
 | `Group.Read.All` | Reads all groups and their properties. Older agents declare it where GroupMember.Read.All is enough. Requested only when an agent that declares it runs. |
 | `Group.ReadWrite.All` | Changes groups. Requested only when a write agent that declares it runs. |
 | `GroupMember.ReadWrite.All` | Changes group memberships. Requested only when a write agent that declares it runs. |
@@ -146,6 +147,7 @@ Agents in the registry that declare this service. An agent cannot run while a se
 | [Dormant app registrations](../agents/dormant-app-registrations.md) | `read` | `Application.Read.All` |
 | [Intune RBAC & Blast-Radius Auditor](../agents/intune-rbac-auditor.md) | `read` | `DeviceManagementManagedDevices.Read.All`<br>`DeviceManagementRBAC.Read.All`<br>`DeviceManagementScripts.Read.All`<br>`DeviceManagementApps.Read.All`<br>`RoleManagement.Read.Directory`<br>`User.Read.All`<br>`AuditLog.Read.All`<br>`DeviceManagementConfiguration.Read.All`<br>`GroupMember.Read.All`<br>`Application.Read.All` |
 | [Intune RBAC Hardener](../agents/intune-rbac-hardener.md) | `write` | `DeviceManagementRBAC.Read.All`<br>`RoleManagement.Read.Directory`<br>`User.Read.All`<br>`GroupMember.Read.All`<br>`DeviceManagementRBAC.ReadWrite.All` |
+| [Revoke user sign-in sessions](../agents/revoke-user-sessions.md) | `write` | `User.Read.All`<br>`User.RevokeSessions.All` |
 | [Risky user triage](../agents/risky-sign-in-triage.md) | `read` | `IdentityRiskyUser.Read.All` |
 | [Sign-in failure explainer](../agents/sign-in-failure-explainer.md) | `read` | `AuditLog.Read.All` |
 | [Stale guest cleanup](../agents/stale-guest-cleanup.md) | `write` | `User.Read.All`<br>`AuditLog.Read.All`<br>`User.ReadWrite.All` |

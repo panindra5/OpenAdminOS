@@ -85,6 +85,53 @@ interpretation. Unrecognized batch launchers are rejected with installation guid
 persona instructions, model names, and prompt punctuation must remain literal arguments.
 No additional runtime dependency is introduced for this resolution.
 
+**Desktop runtime review (2026-12-16).** Keep Electron for the current release
+path. Electrobun is a separate desktop framework with its own RPC, platform
+webviews and updater. Moving would require revalidating the desktop permission
+boundary, SQLite and MSAL, native helpers, and signed installation and updates on
+Windows and macOS. See the [Electrobun architecture](https://docs.electrobun.dev/electrobun/guides/architecture/overview/)
+and [Electron performance guidance](https://www.electronjs.org/docs/latest/tutorial/performance).
+
+The developer Electrobun preview runs the existing Entra revocation manifest
+against a synthetic organization. It reuses React design-system components and
+the agent template runtime. A plan is held in the host and consumed once after
+typed confirmation and a fresh read. The host supplies local fixture responses
+for Microsoft Graph and the explanation. The preview cannot connect to a real
+tenant or import the release app's profile. It uses a separate app identifier
+and writes synthetic completion records to `preview.db`.
+
+Run `npm run preview:electrobun` from the root. The first build fetches the pinned
+Electrobun 2.0.8 and Hutch toolchain. For the local workflow test, use
+`npm run test:electrobun`. Install the isolated type declarations with
+`npm ci --prefix apps/desktop/electrobun` to type-check the prototype with
+`npx tsc -p apps/desktop/electrobun/tsconfig.json` after preparing the build.
+On macOS, `npm run build:electrobun` followed by `npm run benchmark:electrobun`
+measures the same React screen and SQLite workflow in each host. The benchmark
+uses Bun to bundle the Electron comparison entry point.
+
+On x64 macOS, five alternating launches per host with fresh temporary profiles
+gave a median of 1,085 ms for Electrobun and 928 ms for Electron to display the
+screen and signal readiness. Process-tree RSS at 750 ms after readiness was
+86.3 MiB and 264.3 MiB respectively. System WebKit services may sit outside the
+Electrobun process tree. The uncompressed development files occupied about
+101.3 MiB and 273.5 MiB respectively. The macOS window exercised user selection,
+typed approval and persistence to SQLite. These checks cover the Entra preview
+workflow. Production installer size, signed updates, live Entra sign-in and
+Windows performance still need verification before a runtime migration.
+
+Local documentation retrieval retains only the top matching passages as it
+scores the index and preserves index order when scores tie. On a synthetic
+index of 40,000 passages with 768 dimensions, the median for 12 searches with
+precomputed query embeddings was 69.8 ms, down from 86.3 ms, with identical
+top 12 results. This measures local ranking with a loaded index.
+
+Registry refresh reuses validated summaries only when the manifest text matches
+the current file. It reads each file on refresh, so edits and invalid manifests
+are visible immediately. On this Mac, a warm refresh that lists and checks 19
+built-in agents took 2.51 ms at the median and 3.28 ms at the 95th percentile,
+down from 11.27 ms and 16.04 ms over 80 trials. This measures registry work in
+Node with a warm filesystem cache.
+
 ### Public roadmap
 
 The public roadmap is the `/roadmap` page of the Next.js app in `web/`, served at the root of `roadmap.openadminos.com` by a host rewrite in `web/next.config.js` (the same pattern as the docs host). Other page paths on that host redirect to the main site, and `/roadmap` on the main site redirects to the roadmap host. The page lists ordered stages without dates, release numbers or pricing; every item has a public GitHub issue. Stage content lives in `web/src/app/roadmap/stages.ts`.
@@ -1529,6 +1576,27 @@ Concretely:
   credential changes. Matching uses method and resource boundaries, rather than
   text in an action label. Credential checks include add/remove key or password,
   credential-property updates, and federated-credential writes.
+- The Revoke user sign-in sessions agent selects one member user with the Entra
+  picker, validates its object ID before a Graph read, and verifies the returned
+  ID, name, sign-in name and member type. It prepares one `POST
+  /users/{id}/revokeSignInSessions` action, requests `User.Read.All` and the
+  agent-only `User.RevokeSessions.All` delegated permission, and requires typed
+  confirmation in the active organization. The host replans against that
+  organization before apply.
+  Review flags the action as danger and explains that the user must sign in
+  again, revocation can take several minutes, and it does not revoke external
+  users' home-tenant sessions or disable the account. A successful Graph 2xx
+  response is accepted; an explicit false result is reported as a failure. The agent needs the
+  runtime's directory-user transforms and is gated to app version
+  `0.8.2-nightly.20261217000000` or later.
+- Microsoft Graph write-agent reviews name the organization's current connected
+  account. Microsoft Graph checks that administrator's delegated authority when
+  the request runs. The host records the connection at admission and rechecks it
+  at confirmation, Graph client creation, token return and request dispatch. A
+  reconnect invalidates an earlier review even when the tenant and account are
+  the same. An older plan without a binding is refused if the current connection
+  was recorded at or after it was queued. For session revocation, a change to
+  the reviewed user's sign-in name also requires a fresh plan.
 - Warning flags cover Intune assignment bodies with the typed All users or
   All devices target, and action counts strictly greater than three times the
   historical confirmed-plan median for the same agent and tenant. Use all
@@ -2213,6 +2281,76 @@ Secret Service/KWallet session is installed and unlocked, tenant connection
 fails before storing tokens and shows recovery copy instead of silently writing
 refresh tokens to weak local storage.
 
+macOS builds use the login keychain for Microsoft, provider and connector
+credentials, including interactive development builds. The credential stores
+refuse Chromium's mock-keychain switch. If a previous macOS development build
+used live credentials, revoke those Microsoft sign-in sessions, rotate any
+provider or connector keys entered there, and reconnect in the updated build.
+On Windows, DPAPI protects the cache across operating-system users. A process
+running as the same user on a compromised endpoint can still have access.
+[Electron secure storage](https://www.electronjs.org/docs/latest/api/safe-storage).
+
+The Graph adapter requires HTTPS and checks the configured origin before it
+acquires a token, including on paginated reads. The host owns credential and
+destination headers. Graph requests through the adapter and connector audit
+wrapper refuse HTTP redirects. Successful write response bodies stay out of
+Graph diagnostic logs. Microsoft sign-in token cache writes atomically replace
+the encrypted file with owner-only permissions on POSIX systems.
+
+The desktop host sends prompts to on-device Ollama, LM Studio and Lemonade
+through the same direct loopback transport as document retrieval. The
+transport uses numeric loopback addresses, ignores environment proxy
+settings, and refuses redirects. HTTP to loopback is supported. Prompt
+requests to off-device model servers require HTTPS and refuse redirects.
+Azure OpenAI follows that rule for both text and image prompts and keeps the
+API key in its request header. Packaged Electron disables the Node CLI
+inspector arguments fuse.
+
+Shared HTTP and HTTPS pools reuse up to eight sockets per protocol, keeping
+at most one idle socket per origin. In seven paired runs of 500 sequential
+small JSON responses, median wall time fell from 278 ms to 163 ms and
+combined client and synthetic server CPU time fell from 323 ms to 228 ms.
+New TCP connections fell from 3,500 to zero during measured requests after
+warm-up. These measurements cover the transport fixture. Startup, inference
+and app-wide memory need their own measurements.
+
+HTTPS protects request contents from passive capture on the network.
+Destination and timing metadata can remain visible. Trusted TLS inspection
+and malware with control of the endpoint can access plaintext at the point of
+use. On-device inference sends no prompts over the external network when the
+configured model also runs on that device.
+
+The December 2026 production npm audit prompted compatible lockfile updates
+and a Microsoft sign-in callback check. The callback requires the state sent
+in the authorization request and forwards only the expected response fields
+to MSAL. The audit fell from 21 entries to five, including a decrease from
+two critical entries to zero. The remaining two high and three moderate
+entries trace to MSAL 5.6, the `adm-zip` dependency of ONNX
+Runtime, and the `semver` dependency of `electron-updater`. MSAL 7 removes the
+custom loopback interface used to close the callback listener on cancellation.
+That migration needs sign-in validation, including cancellation and tenant
+reconnection. The native speech package and signed update flow need Windows
+and macOS release validation before changing their dependency contracts.
+The audit covers the workspace lockfile. Packaged binaries and exploitability
+need separate assessment.
+
+An independently distributed fork needs its own signing identity, app and local
+profile identifiers, Keychain service name, update feed, and Microsoft Entra app
+registration. These identifiers govern which binaries, profile data, credentials
+and tenant consent belong to the fork.
+
+In the Electron app, **Help → Open app data folder** opens the current profile,
+including any development override. `state.json` holds tenant settings, installed
+agent configuration and run history. `openadminos.db` holds chat conversations,
+cached tenant records and the audit log. `tokens.bin` and `tokens-<client-id>.bin`
+hold the encrypted Microsoft cache. Provider and connector credentials are
+encrypted under `providers/secrets/` and `connectors/secrets/`. The Electrobun
+preview displays its own data folder beside its simulated run history. Its default
+is `~/Library/Application Support/OpenAdminOS Electrobun Preview` on macOS,
+`%LOCALAPPDATA%\OpenAdminOS Electrobun Preview` on Windows, and
+`$XDG_DATA_HOME/OpenAdminOS Electrobun Preview` on Linux (default data home
+`~/.local/share`). The preview stores synthetic history only.
+
 The local profile directory is created with owner-only permissions where the
 platform supports POSIX modes. `state.json`, SQLite, its WAL/SHM sidecars,
 downloaded agent manifests, registry cache, and encrypted credential blobs use
@@ -2220,6 +2358,71 @@ owner-only file modes. SQLite enables foreign-key enforcement, WAL, and secure
 deletion. Tenant data in SQLite is not application-level encrypted; the product
 relies on operating-system account isolation and full-disk encryption for those
 local records and does not describe them as keychain-encrypted.
+
+**App-level data protection research.** The candidate design has two controls.
+Encrypt the tenant database and its journal, and encrypt tenant-bearing profile
+files such as `state.json`. A separate app unlock releases the profile key and
+allows tenant access. Locking must close database connections, release keys,
+clear the renderer's tenant state, stop queued and background tenant access,
+and invalidate outstanding approvals in the host. OS screen lock can trigger
+this on macOS and Windows. An unlocked profile still depends on the integrity
+of the running process and operating system. See [SQLCipher’s design](https://www.zetetic.net/sqlcipher/design/),
+[Bitwarden’s desktop lock implementation](https://github.com/bitwarden/clients/blob/main/apps/desktop/src/app/app.component.ts),
+and [Electron’s screen-lock events](https://www.electronjs.org/docs/latest/api/power-monitor#event-lock-screen-macos-windows).
+
+Use a randomly generated profile key. Require a separate unlock factor in a
+mode intended to protect a locked profile from another process under the same
+OS account. OS wrapping by itself inherits that account's protection. Provide an
+encrypted recovery path, and preserve existing data whenever a key is missing
+or the OS credential backend changes. Signal Desktop reports illustrate this
+failure mode. [Electron key storage](https://www.electronjs.org/docs/latest/api/safe-storage#platform-specific-key-providers),
+[Signal Desktop issue](https://github.com/signalapp/Signal-Desktop/issues/7439),
+[Signal Desktop recovery discussion](https://www.reddit.com/r/signal/comments/1oe8xlt).
+
+In a temporary synthetic test on x64 macOS with Electron 42.8.1, the pinned
+`better-sqlite3-multiple-ciphers` 12.11.1 prebuild in SQLCipher 4 mode kept the
+fixture text out of both the database and its WAL. The correct key opened it,
+and wrong-key and modified-page reads failed. Built-in `node:sqlite` accepted
+the unsupported `PRAGMA key` without encrypting the fixture. Across seven
+trials on the native binding, median 8,000-row writes were 69.1 ms in plaintext
+and 95.0 ms encrypted. Four hundred indexed reads were 6.0 ms and 5.6 ms. This
+measures one synthetic workload. Production adoption requires approval of the
+native SQLite build strategy, signed Windows and macOS package validation, and
+verified migration and recovery of existing profiles, including the audit hash
+chain. [Electron 42 prebuild release](https://github.com/m4heshd/better-sqlite3-multiple-ciphers/releases/tag/v12.11.1).
+
+For the performance comparison, the fixture wrote 24,000 cached records and
+then ran 1,800 indexed page reads. Each configuration used nine fresh processes
+on the same Intel Mac. With an 8 MiB page cache and 4,000 rows per transaction,
+plaintext SQLite on the candidate driver used a median 77 ms of read CPU and
+53.8 MiB peak process RSS. SQLCipher 4 used 323 ms of read CPU and 53.9 MiB RSS
+with the same settings. A second pass comparing encrypted settings measured:
+
+| SQLite cache and transaction size | Peak process RSS | CPU for 1,800 reads | p95 write transaction |
+| --- | ---: | ---: | ---: |
+| 8 MiB, 4,000 rows | 53.9 MiB | 348 ms | 147 ms |
+| 24 MiB, 4,000 rows | 68.2 MiB | 38 ms | 126 ms |
+| 24 MiB, 1,000 rows | 72.1 MiB | 41 ms | 57 ms |
+
+A separate Electron fixture compared worker designs over five launches each.
+The utility process was ready in 219 ms and peaked at 57.7 MiB RSS. A Node
+worker thread was ready in 44 ms and increased the host's peak RSS by 23.1 MiB
+over its pre-worker baseline. For a 20-row page, p95 round-trip time was
+0.28 ms for the process and 0.36 ms for the thread. These RSS measurements use
+different accounting boundaries, and shared pages can affect their comparison.
+Neither measurement represents the complete desktop app footprint.
+
+The candidate architecture uses one lazily launched storage process per
+unlocked desktop profile. A process boundary lets Lock terminate the component
+holding the SQLite connections and key. Keep the renderer on paginated results,
+budget the total SQLite page cache across connections, and prioritize interactive
+reads ahead of bounded background refresh batches. Keep audit transactions intact.
+For large tenant refreshes, stage batches and publish a complete snapshot with
+one atomic update. Target interactive p95 below 100 ms during a refresh, and
+measure first unlock, total desktop CPU and RAM, idle usage, and lock cleanup
+separately with representative Windows and macOS profiles. The cache sizes used
+in the fixture are comparison points. [Electron utility processes](https://www.electronjs.org/docs/latest/api/utility-process)
+and [SQLite page cache behavior](https://sqlite.org/pragma.html#pragma_cache_size).
 
 Windows atomic profile and manifest replacement retries transient `EPERM`, `EACCES`,
 and `EBUSY` failures with bounded backoff (seven attempts, 1.26 seconds of waiting).
@@ -3349,6 +3552,10 @@ must be narrowed at runtime with bounded strings, booleans, known enums, and
 plain JSON object size caps before reaching the store; TypeScript annotations in
 the preload are not sufficient security validation.
 
+Development renderer overrides accept HTTP or HTTPS loopback origins only.
+The override applies only to unpackaged builds. This keeps an off-device
+server from receiving the privileged desktop preload during development.
+
 The desktop HTML must not load remote fonts or decorative remote assets. The
 app bundles its OFL-licensed Geist, Geist Mono, and Newsreader font files and
 uses a restrictive Content Security Policy: scripts,
@@ -3800,6 +4007,35 @@ Decided 2026-11-04. OpenAdminOS connects Microsoft 365 by service, starting with
 - **Vendor services.** Services outside Microsoft 365 are not in this registry: they have no Graph scopes and connect per organization with their own credentials. Splashtop is the first built (2026-11-09, see "Splashtop: support assistant and Open API connection"); its module is `packages/agent-sdk/src/splashtop.ts`.
 - **Planned services.** Exchange, Teams and SharePoint are documented on `docs/gitbook/services/planned.md` with no dates. Parts of their admin surface need service-specific APIs with their own token audience, which the qualified scope model allows.
 
+### Azure Billing dashboard
+
+The active organization in Connections opens Azure Billing. After an admin selects **Connect
+Azure Billing**, the host requests a delegated Azure Resource Manager token
+for the Microsoft account connected to the active organization. The Entra
+app registration needs the Azure Service Management `user_impersonation`
+delegated permission, and Microsoft evaluates the admin's billing and cost
+roles. Billing account Reader is the appropriate role when the operator only
+needs to view billing for a Microsoft Customer Agreement. The host uses the
+ARM token only for the dashboard's predefined reads. The Graph consent flow
+and grants are separate from this token.
+The list includes only accounts whose primary billing tenant Azure identifies
+as the active organization. The host verifies that tenant again before loading
+a selected account. Only the main window's Billing page can invoke its IPC
+handlers. The host allows one request at a time and cancels pending sign-in
+or data reads when the page closes, the renderer navigates away, or the
+active Microsoft connection changes. Switching away and back requires a
+fresh request. Disconnect uses the same tenant lease as other Microsoft
+requests.
+
+The dashboard shows month-to-date actual spend by currency, invoices from
+the last 90 days, and cost alerts. Sections load independently so an account
+with limited roles can still see its available data. The host sends these
+requests only to Azure Resource Manager, refuses redirects, and bounds
+pagination, response size, and request time. Billing records live in the
+page only. Token handling and Microsoft API requests stay in the Electron
+main process. Billing records have no Chat, agent, connector, or model
+integration. Address and tax edits, card removal, and payments remain
+Microsoft portal workflows.
 
 **Decisions (owner, 2026-11-04).** These were open questions during the build and are now settled:
 - The connect dialog preselects no service. Exception (2026-11-09): Chat's not-connected card preselects the parts its question needs, with the app choice still open.

@@ -19,4 +19,5 @@ OpenAdminOS write agents always pause for human confirmation. This reference lis
 | [Intune RBAC Hardener](../agents/intune-rbac-hardener.md) | Graph write | 8 actions (manifest) | `DELETE N RBAC OBJECTS` | `DeviceManagementRBAC.ReadWrite.All` |
 | [Intune RBAC Hardener](../agents/intune-rbac-hardener.md) | Graph write | 8 actions (manifest) | `DELETE N RBAC OBJECTS` | `DeviceManagementRBAC.ReadWrite.All` |
 | [Offboarding agent](../agents/offboarding-agent.md) | Retire Managed Device | 100 actions (host default) | `OFFBOARD N DEVICES` | `DeviceManagementManagedDevices.PrivilegedOperations.All` |
+| [Revoke user sign-in sessions](../agents/revoke-user-sessions.md) | Graph write | 1 actions (manifest) | `REVOKE 1 USER SESSION` | `User.RevokeSessions.All` |
 | [Stale guest cleanup](../agents/stale-guest-cleanup.md) | Graph write | 100 actions (host default) | `DISABLE N GUESTS` | `User.ReadWrite.All` |

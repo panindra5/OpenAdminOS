@@ -460,6 +460,8 @@ export function makeMockBridge(
     readGraphCacheRow: vi.fn(async () => ({ status: "missing" as const })),
     browseGraphCache: vi.fn(async () => ({ offset: 0, total: 0, rows: [] })),
     getGraphCacheStatus: vi.fn(async () => createGraphCacheStatus(appState.activeTenantId)),
+    listAzureBillingAccounts: vi.fn(async () => ({ items: [], truncated: false })),
+    getAzureBillingOverview: vi.fn(async () => { throw new Error("Provide a test Azure Billing account."); }),
     getGraphCacheRefreshSchedule: vi.fn(async () => ({
       enabled: false,
       intervalMinutes: 240,

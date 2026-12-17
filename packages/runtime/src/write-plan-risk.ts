@@ -55,6 +55,10 @@ export function assessWritePlan(
         flag("application-credentials", "danger", "Application credential change",
           "Changing application credentials can grant or revoke access for workloads using this identity.", action);
       }
+      if (method === "POST" && /^\/users\/[^/]+\/revokeSignInSessions$/i.test(path)) {
+        flag("user-session-revocation", "danger", "User sign-in sessions will be revoked",
+          "The user will need to sign in again. Revocation may take several minutes and does not revoke external users' sessions in their home tenant.", action);
+      }
       if (method !== "DELETE" && assignmentChange(path) && hasBroadAssignmentTarget(body)) {
         flag("tenant-wide-assignment", "warn", "Assignment targets All users or All devices",
           "This assignment targets All users or All devices, so its impact can extend across the tenant.", action);

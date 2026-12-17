@@ -260,7 +260,7 @@ describe("agent matcher probe table (real registry)", () => {
 
   it("routes the probe prompts to the expected agents", async () => {
     const agents = await registryAgents();
-    assert.equal(agents.length, 18);
+    assert.equal(agents.length, 19);
     assert.equal(agents.find(agent => agent.slug === "intune-rbac-hardener")?.mode, "write");
     assert.equal(matchAgentsToQuestion("Run the Intune RBAC & Blast-Radius Auditor", agents)[0]?.agentSlug, "intune-rbac-auditor");
 
@@ -297,6 +297,12 @@ describe("agent matcher probe table (real registry)", () => {
 
     const compliancePolicies = matchAgentsToQuestion("Which device compliance policies exist?", agents);
     assert.equal(compliancePolicies[0]?.agentSlug, "compliance-overview");
+  });
+
+  it("suggests session revocation only when the request names sessions", async () => {
+    const agents = await registryAgents();
+    assert.equal(matchAgentsToQuestion("Revoke sign-in sessions for Alice", agents)[0]?.agentSlug, "revoke-user-sessions");
+    assert.ok(!slugs(matchAgentsToQuestion("Revoke Alice's access", agents)).includes("revoke-user-sessions"));
   });
 
   it("suggests no agent on generic device words alone, and at most one agent", async () => {

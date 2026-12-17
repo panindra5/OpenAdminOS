@@ -333,6 +333,11 @@ function RunResultPage({ run }: { run: RunRecord }) {
         run={run}
         displayName={displayName}
         tenant={runTenant}
+        currentGraphWriteAccount={
+          run.status === "awaiting-confirmation" && !run.origin && agent?.mode === "write" && agent.scopes.length > 0
+            ? runTenant?.username
+            : undefined
+        }
         tenantName={tenantName}
         trustDetail={runTrust.detail}
         providerIsLocal={runProvider?.isLocal === true}
@@ -1168,6 +1173,7 @@ function ConfirmationPage({
   run,
   displayName,
   tenant,
+  currentGraphWriteAccount,
   tenantName,
   trustDetail,
   providerIsLocal,
@@ -1181,6 +1187,7 @@ function ConfirmationPage({
   run: RunRecord;
   displayName: string;
   tenant?: TenantRecord;
+  currentGraphWriteAccount?: string;
   tenantName: string;
   trustDetail: string;
   providerIsLocal: boolean;
@@ -1252,6 +1259,11 @@ function ConfirmationPage({
                 <>
                   <div className="mb-1 flex items-center gap-2 font-medium"><IconWarning size={14} />Microsoft Graph write</div>
                   Approving will call Microsoft Graph. {plan.actions.length} planned {plan.actions.length === 1 ? "change" : "changes"} will be applied to {tenantName}. Review every operation below. Microsoft Graph changes may not be reversible.
+                  {currentGraphWriteAccount ? (
+                    <p className="mt-2 text-[var(--color-text-muted)]">
+                      Current connected account: {currentGraphWriteAccount}. Approval covers the listed changes. Microsoft Graph checks this account’s permissions when the app applies them.
+                    </p>
+                  ) : null}
                 </>
               )}
             </div>

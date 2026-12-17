@@ -13,6 +13,7 @@ import {
   type SilentFlowRequest,
   type TokenCacheContext,
 } from "@azure/msal-node";
+import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import {
   BASELINE_SCOPES,
@@ -332,6 +333,7 @@ export class TenantConnectTimeoutError extends Error {
 
 class AbortableLoopbackClient implements ILoopbackClient {
   private server: Server | undefined;
+  private expectedState: string | undefined;
   private settled = false;
   private rejectListener: ((reason: Error) => void) | undefined;
   private timeout: ReturnType<typeof setTimeout> | undefined;
@@ -340,6 +342,14 @@ class AbortableLoopbackClient implements ILoopbackClient {
     private readonly signal?: AbortSignal,
     private readonly timeoutMs?: number,
   ) {}
+
+  expectAuthorizationFrom(url: string): void {
+    const states = new URL(url).searchParams.getAll("state");
+    if (states.length !== 1 || !states[0]) {
+      throw new Error("Microsoft sign-in did not include a unique authorization state. Start sign-in again.");
+    }
+    this.expectedState = states[0];
+  }
 
   listenForAuthCode(
     successTemplate?: string,
@@ -364,6 +374,8 @@ class AbortableLoopbackClient implements ILoopbackClient {
       };
 
       this.server = createServer((request, response) => {
+        response.setHeader("cache-control", "no-store");
+        response.setHeader("referrer-policy", "no-referrer");
         const requestUrl = request.url;
         if (!requestUrl) {
           if (errorTemplate) response.setHeader("content-type", "text/html; charset=utf-8");
@@ -375,14 +387,43 @@ class AbortableLoopbackClient implements ILoopbackClient {
           fail(new Error("Microsoft sign-in did not return a redirect URL."));
           return;
         }
-        if (requestUrl === "/") {
+        if (request.method === "GET" && requestUrl === "/") {
           response.setHeader("content-type", "text/html; charset=utf-8");
           response.end(successTemplate ?? "Sign-in complete. You can close this window.");
           return;
         }
 
-        const parsed = new URL(requestUrl, this.getRedirectUri());
-        const result = Object.fromEntries(parsed.searchParams.entries()) as AuthorizeResponse;
+        if (request.method !== "GET" || !requestUrl.startsWith("/?")) {
+          // Browsers request unrelated resources while the authorization tab is open.
+          response.writeHead(204);
+          response.end();
+          return;
+        }
+        const searchParams = new URLSearchParams(requestUrl.slice(2));
+        const code = searchParams.get("code");
+        const error = searchParams.get("error");
+        if (!code && !error) {
+          response.writeHead(204);
+          response.end();
+          return;
+        }
+        const states = searchParams.getAll("state");
+        if (this.settled || !this.expectedState || states.length !== 1 || states[0] !== this.expectedState) {
+          response.writeHead(400);
+          response.end("This callback does not match the pending Microsoft sign-in. Return to OpenAdminOS to try again.");
+          return;
+        }
+        // Pass only the fields that MSAL uses in an interactive authorization response.
+        const result: AuthorizeResponse = { state: this.expectedState };
+        if (code && !error && searchParams.getAll("code").length === 1) result.code = code;
+        if (error && !code && searchParams.getAll("error").length === 1) result.error = error;
+        const clientInfo = searchParams.get("client_info");
+        if (clientInfo && result.code) result.client_info = clientInfo;
+        const description = searchParams.get("error_description");
+        if (description && result.error) result.error_description = description;
+        const suberror = searchParams.get("suberror");
+        if (suberror && result.error) result.suberror = suberror;
+
         if (result.code) {
           response.writeHead(302, { location: this.getRedirectUri() });
           response.end();
@@ -396,10 +437,8 @@ class AbortableLoopbackClient implements ILoopbackClient {
           );
           finish(result);
         } else {
-          // Browsers often request /favicon.ico while the authorization tab is
-          // open. It is not an OAuth response and must not settle the flow.
-          response.writeHead(204);
-          response.end();
+          response.writeHead(400);
+          response.end("Microsoft sign-in returned an ambiguous authorization response.");
         }
       });
       this.server.once("error", (error) => fail(error));
@@ -477,8 +516,10 @@ export async function runInteractiveFlow(
   const loopbackClient = new AbortableLoopbackClient(signal);
   const request: InteractiveRequest = {
     scopes: input.scopes ?? DEFAULT_SCOPES,
+    state: randomBytes(32).toString("base64url"),
     openBrowser: async (url) => {
       signal.throwIfAborted();
+      loopbackClient.expectAuthorizationFrom(url);
       await input.openBrowser(url);
     },
     successTemplate: SUCCESS_TEMPLATE,
@@ -601,6 +642,8 @@ export interface CreateTenantSessionInput {
   ) => Promise<AuthenticationResult>;
   /** Stops silent acquisition; pass the same signal to `acquireInteractive`. */
   signal?: AbortSignal;
+  /** Send an explicit access check to Microsoft even when a token is cached. */
+  forceRefresh?: boolean;
 }
 
 /**
@@ -628,6 +671,7 @@ export function createTenantSession(
         account: expected,
         ...(input.authority ? { authority: input.authority } : {}),
         ...(input.signal ? { signal: input.signal } : {}),
+        ...(input.forceRefresh ? { forceRefresh: true } : {}),
         scopes,
       });
     } catch (silentError) {

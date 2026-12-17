@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { load as parseYaml } from "js-yaml";
+import { loadAgentManifests } from "./load-agents.js";
 
 // Guarantees the trust story relies on:
 //   1. read-mode agents perform no writes (no non-GET graph calls,
@@ -102,6 +103,11 @@ function loadAll(): LoadedManifest[] {
 const manifests = loadAll();
 
 describe("agent manifests", () => {
+  it("matches a templated user lookup to Graph metadata", () => {
+    const agent = loadAgentManifests().find(entry => entry.slug === "revoke-user-sessions");
+    assert.ok(agent);
+    assert.ok(agent.graphOperations.some(operation => operation.method === "GET" && operation.path === "/users/{id}"));
+  });
   it("there is at least one manifest to test", () => {
     assert.ok(manifests.length > 0, "no agent manifests found under agents/");
   });

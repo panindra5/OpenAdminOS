@@ -301,6 +301,10 @@ const api: OpenAdminOSApi = {
   browseGraphCache: (input) => ipcRenderer.invoke("openadminos:browse-graph-cache", input),
   getGraphCacheStatus: (tenantId?: string) =>
     ipcRenderer.invoke("openadminos:get-graph-cache-status", tenantId),
+  listAzureBillingAccounts: (tenantId: string) =>
+    ipcRenderer.invoke("openadminos:list-azure-billing-accounts", tenantId),
+  getAzureBillingOverview: (tenantId: string, accountName: string) =>
+    ipcRenderer.invoke("openadminos:get-azure-billing-overview", tenantId, accountName),
   getDriftTimeline: (input) =>
     ipcRenderer.invoke("openadminos:get-drift-timeline", input),
   getDriftEntryDetail: (input) =>

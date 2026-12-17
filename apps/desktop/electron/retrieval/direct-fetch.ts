@@ -3,14 +3,18 @@ import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { Readable, Transform, pipeline } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate, createInflateRaw } from "node:zlib";
 
+const agentOptions = { keepAlive: true, maxFreeSockets: 1, maxTotalSockets: 8, timeout: 30_000 };
+const directHttpAgent = new HttpAgent(agentOptions);
+const directHttpsAgent = new HttpsAgent({ ...agentOptions, rejectUnauthorized: true });
+
 /**
  * A fetch for model servers on this device that never goes through a proxy.
  *
  * Electron's global fetch, and Node's global HTTP agents, send requests to
  * an environment proxy when NODE_USE_ENV_PROXY (or --use-env-proxy) is set,
  * and a loopback address missing from NO_PROXY would then reach the proxy,
- * question included. This connects with a fresh agent per request, which
- * reads no proxy setting. A redirect is never followed: a 3xx is returned
+ * question included. This uses bounded connection pools that read no
+ * proxy setting. A redirect is never followed: a 3xx is returned
  * as it came. Bodies may be strings or byte arrays. As with
  * fetch, a gzip, deflate (zlib-wrapped or raw) or br body is decoded, and a connection idle for
  * `loopbackTransport.idleTimeoutMs` (5 minutes, fetch's own headers and body
@@ -27,7 +31,7 @@ export function directFetch(input: string | URL | Request, init: RequestInit = {
   if (body !== undefined) headers["content-length"] = String(Buffer.byteLength(body));
   const secure = url.protocol === "https:";
   const send = secure ? httpsRequest : httpRequest;
-  const agent = secure ? new HttpsAgent({ keepAlive: false }) : new HttpAgent({ keepAlive: false });
+  const agent = secure ? directHttpsAgent : directHttpAgent;
   const method = init.method ?? "GET";
   const idleMs = loopbackTransport.idleTimeoutMs;
   return new Promise<Response>((resolve, reject) => {

@@ -3,6 +3,8 @@ import { LocalModelManagement } from "./local-model-management.js";
 import { DeviceControlConfirmationWindow } from "./device-control/confirmation-window.js";
 import { deviceControlPermissionSettings } from "./device-control/desktop/permissions.js";
 import { DeviceControlInteraction, deviceControlIpcId, validateDeviceControlIpc } from "./device-control/interaction.js";
+import { isAzureBillingView, requireAzureBillingView } from "./azure-billing.js";
+import { devRendererOrigin } from "./dev-renderer-origin.js";
 import { DeviceControlIndicator } from "./device-control/indicator.js";
 import type { ActiveDeviceControlSession, DeviceControlActionConfirmation, DeviceControlApp, LocalModelRuntime, ManagedPolicyStatus } from "@openadminos/agent-sdk";
 import { isPlainRecord, requireBoundedString, validateSaveTextFileArgs } from "./save-text-file-args.js";
@@ -234,17 +236,9 @@ if (process.platform === "linux") {
   enabled.push("GlobalShortcutsPortalPreferredTrigger");
   app.commandLine.appendSwitch("enable-features", [...new Set(enabled)].join(","));
 }
-// Do not let Chromium initialize macOS Keychain for the default
-// Electron profile. We don't store passwords/cookies in the renderer,
-// and the prompt wording ("Electron wants to use your confidential
-// information...") is unacceptable as a first-run trust signal.
-if (process.platform === "darwin" && !app.isPackaged) {
-  app.commandLine.appendSwitch("use-mock-keychain");
-}
-
 const currentFile = fileURLToPath(import.meta.url);
 const currentDir = dirname(currentFile);
-const devServerUrl = process.env.VITE_DEV_SERVER_URL ?? "http://localhost:5173";
+const devServerUrl = app.isPackaged ? "" : devRendererOrigin(process.env.VITE_DEV_SERVER_URL);
 const allowedExternalProtocols = new Set(["http:", "https:", "mailto:"]);
 const BACKGROUND_SCHEDULER_ARG = "--background-scheduler";
 const MENU_BAR_ARG = "--menu-bar";
@@ -6476,9 +6470,15 @@ async function createWindow({
   });
   const novaOwnerId = mainWindow.webContents.id;
   const releaseNovaOwner = () => novaWindowSession.release(novaOwnerId, () => { void novaService?.handle({ action: "stop" }); });
+  const cancelBillingForWindow = () => {
+    if (!mainWindow || mainWindow === createdWindow) store.cancelAzureBilling();
+  };
   mainWindow.webContents.once("destroyed", releaseNovaOwner);
   mainWindow.webContents.on("render-process-gone", releaseNovaOwner);
-  mainWindow.webContents.on("did-start-navigation", ({ isSameDocument, isMainFrame }) => {
+  mainWindow.webContents.once("destroyed", cancelBillingForWindow);
+  mainWindow.webContents.on("render-process-gone", cancelBillingForWindow);
+  mainWindow.webContents.on("did-start-navigation", ({ isSameDocument, isMainFrame, url }) => {
+    if (isMainFrame && (!isSameDocument || !isAzureBillingView(url))) cancelBillingForWindow();
     if (!isSameDocument && isMainFrame) {
       novaMainReadyId = undefined;
       releaseNovaOwner();
@@ -7841,6 +7841,23 @@ function registerIpcHandlers() {
     handleTrusted((_event, tenantId?: unknown) =>
       store.getGraphCacheStatus(optionalBoundedString(tenantId, "tenantId", 256)),
     ),
+  );
+  ipcMain.handle(
+    "openadminos:list-azure-billing-accounts",
+    handleTrusted((event, tenantId: unknown) => {
+      requireAzureBillingView(event, mainWindow?.webContents);
+      return store.listAzureBillingAccounts(requireBoundedString(tenantId, "tenantId", 256));
+    }),
+  );
+  ipcMain.handle(
+    "openadminos:get-azure-billing-overview",
+    handleTrusted((event, tenantId: unknown, accountName: unknown) => {
+      requireAzureBillingView(event, mainWindow?.webContents);
+      return store.getAzureBillingOverview(
+        requireBoundedString(tenantId, "tenantId", 256),
+        requireBoundedString(accountName, "accountName", 256),
+      );
+    }),
   );
   ipcMain.handle(
     "openadminos:get-drift-timeline",

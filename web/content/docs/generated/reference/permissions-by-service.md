@@ -81,6 +81,7 @@ Never requested when a tenant is connected. An agent that declares one of these 
 | --- | --- |
 | `Directory.Read.All` | Reads broad directory data. Never requested at connect, only when an agent that declares it runs. |
 | `User.ReadWrite.All` | Changes users. Requested only when a write agent that declares it runs. |
+| `User.RevokeSessions.All` | Revokes user sign-in sessions. Requested only when a write agent that declares it runs. |
 | `Group.Read.All` | Reads all groups and their properties. Older agents declare it where GroupMember.Read.All is enough. Requested only when an agent that declares it runs. |
 | `Group.ReadWrite.All` | Changes groups. Requested only when a write agent that declares it runs. |
 | `GroupMember.ReadWrite.All` | Changes group memberships. Requested only when a write agent that declares it runs. |

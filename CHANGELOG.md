@@ -4,6 +4,28 @@ All notable changes to OpenAdminOS are recorded here. Format follows [Keep a Cha
 
 ## [Unreleased]
 
+- Restrict Azure Billing to its main-window view, cancel pending reads when the view or Microsoft connection changes, and restrict development renderers to loopback.
+- Add a read-only Azure Billing dashboard for invoices, month-to-date spend, and cost alerts in the active organization.
+- Harden Graph and model request transport and Microsoft sign-in callbacks, reuse bounded loopback connections, disable packaged Node inspector arguments, and update audited dependencies.
+- Document a candidate encrypted local profile, with measurements for CPU, memory, batching, and storage process isolation.
+- Add a developer-only Electrobun preview and an Electron comparison benchmark for the Entra session revocation workflow.
+- Require the real macOS keychain, replace the encrypted Microsoft token cache atomically, and restrict where Graph sends authenticated requests.
+- Reuse validated registry manifests for faster agent-list refreshes while picking up local edits immediately.
+- Bind Microsoft Graph agent write reviews to the connected admin session and show the account during approval.
+- Speed up local documentation ranking by keeping only the best matching passages in memory.
+
+- Added a reviewed, delegated Entra agent to revoke one selected user’s sign-in sessions.
+
+- Removed unused runtime imports while preserving provider exports.
+
+- Cleaned up generated local package build outputs.
+
+- Flag proposed user sign-in session revocations for review and recognize their least-privilege Entra permission.
+
+- Researched governed Codex and Claude Code sessions for broader IT administration.
+
+- Generated local CodeGraph and Graphify code indexes for repository navigation.
+
 - Fixed Codex connection status and completions for custom providers such as CLIProxyAPI.
 - Give the Windows RAM speed check more time at startup and show installation instructions when Ollama is missing.
 - Fixed registry validation for Intune RBAC Hardener undo.

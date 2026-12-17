@@ -3,7 +3,9 @@ import { join } from "node:path";
 
 import type { SecretAccessor } from "@openadminos/agent-sdk";
 import {
+  loadOsSafeStorage,
   requireOsSecureStorage,
+  SecureStorageUnavailableError,
   type SafeStorageApi,
 } from "./secret-store.js";
 import { DataFolderSealedError, dataFolderSealed } from "./data-folder-seal.js";
@@ -21,12 +23,7 @@ export class SafeStorageConnectorSecretStore {
     private readonly rootDir: string,
     options: ConnectorSecretStoreOptions = {},
   ) {
-    this.loadSafeStorage =
-      options.loadSafeStorage ??
-      (async () => {
-        const { safeStorage } = await import("electron");
-        return safeStorage;
-      });
+    this.loadSafeStorage = options.loadSafeStorage ?? loadOsSafeStorage;
     this.platform = options.platform ?? process.platform;
   }
 
@@ -46,6 +43,7 @@ export class SafeStorageConnectorSecretStore {
           return safeStorage.decryptString(encrypted);
         } catch (error) {
           if (isMissingFile(error)) return undefined;
+          if (error instanceof SecureStorageUnavailableError) throw error;
           if (isSafeStorageDecryptError(error)) {
             // Checked again: the read may have started before the seal.
             if (!dataFolderSealed()) await rm(path, { force: true });

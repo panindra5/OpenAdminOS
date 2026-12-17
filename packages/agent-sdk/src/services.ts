@@ -407,6 +407,7 @@ export const SERVICES: readonly ServiceDefinition[] = [
     agentOnlyScopes: [
       agentOnly("Directory.Read.All", "Reads broad directory data. Never requested at connect, only when an agent that declares it runs."),
       agentOnly("User.ReadWrite.All", "Changes users. Requested only when a write agent that declares it runs."),
+      agentOnly("User.RevokeSessions.All", "Revokes user sign-in sessions. Requested only when a write agent that declares it runs."),
       agentOnly("Group.Read.All", "Reads all groups and their properties. Older agents declare it where GroupMember.Read.All is enough. Requested only when an agent that declares it runs."),
       agentOnly("Group.ReadWrite.All", "Changes groups. Requested only when a write agent that declares it runs."),
       agentOnly("GroupMember.ReadWrite.All", "Changes group memberships. Requested only when a write agent that declares it runs."),

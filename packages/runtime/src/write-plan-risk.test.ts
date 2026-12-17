@@ -91,6 +91,20 @@ describe("write plan risk rules", () => {
     ), []);
   });
 
+  it("flags user session revocation without flagging other user requests", () => {
+    for (const path of ["/users/user-1/revokeSignInSessions", "/users/user%2D1/revokeSignInSessions/"]) {
+      const flags = assessWritePlan(plan(action(path)));
+      assert.deepEqual(flags.map((flag) => flag.id), ["user-session-revocation"]);
+      assert.equal(flags[0]?.severity, "danger");
+      assert.match(flags[0]?.explanation ?? "", /external users/);
+    }
+    assert.deepEqual(ids(
+      action("/users/user-1/revokeSignInSessions", "PATCH"),
+      action("/users/user-1/revokeSignInSessionsExtra"),
+      action("/groups/user-1/revokeSignInSessions"),
+    ), []);
+  });
+
   it("recognizes broad assignment target types in replacement and individual bodies", () => {
     for (const type of ["#microsoft.graph.allDevicesAssignmentTarget", "#microsoft.graph.allLicensedUsersAssignmentTarget"]) {
       for (const proposed of [

@@ -263,6 +263,7 @@ describe("grant status", () => {
     assert.equal(partLabel(missing[1]!), "Entra sign-in logs");
     assert.equal(partLabel(SERVICE_PARTS.find((part) => part.id === "defender.score")!), "Defender Secure Score");
     assert.equal(serviceForScope("User.ReadWrite.All")?.id, "entra");
+    assert.equal(serviceForScope("User.RevokeSessions.All")?.id, "entra");
     assert.equal(serviceForScope("Directory.Read.All")?.id, "entra");
   });
 });

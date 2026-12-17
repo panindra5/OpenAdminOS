@@ -7,6 +7,23 @@ import {
 } from "./llm-azure-openai.js";
 
 describe("createAzureOpenAiLlm", () => {
+  it("requires HTTPS and stops at redirects before an Azure request can reach another origin", async () => {
+    const config = { deployment: "gpt-4o-mini", apiVersion: "2024-10-21", apiKey: "fixture-key" };
+    let requests = 0;
+    await withFetch(async (_url, init) => {
+      requests += 1;
+      assert.equal(init?.redirect, "manual");
+      return new Response(null, { status: 307, headers: { location: "https://other.example.test" } });
+    }, async () => {
+      const insecure = createAzureOpenAiLlm({ ...config, endpoint: "http://models.example.test" });
+      await assert.rejects(insecure.complete({ prompt: "fixture prompt" }), /valid HTTPS Azure OpenAI endpoint/);
+      assert.equal(requests, 0);
+      const azure = createAzureOpenAiLlm({ ...config, endpoint: "https://models.example.test" });
+      await assert.rejects(azure.complete({ prompt: "fixture prompt" }), /Azure OpenAI returned a redirect/);
+      assert.equal(requests, 1);
+    });
+  });
+
   it("posts chat completions to the Azure deployment URL with api-key auth", async () => {
     let capturedUrl = "";
     let capturedBody: Record<string, unknown> | undefined;
@@ -120,7 +137,7 @@ describe("createAzureOpenAiLlm", () => {
     };
     const bodies: Record<string, unknown>[] = [];
     await withFetch(async (_url, init) => {
-      assert.equal(init?.redirect, "error");
+      assert.equal(init?.redirect, "manual");
       const body = JSON.parse(String(init?.body));
       bodies.push(body);
       return body.stream

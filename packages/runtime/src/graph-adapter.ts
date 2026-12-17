@@ -134,6 +134,7 @@ const PREVIEW_BYTE_CAP = 4_000;
 /** First N array items included in the raw response preview. */
 const PREVIEW_ITEM_CAP = 3;
 const MAX_RETRY_AFTER_SECONDS = 60;
+const GRAPH_HOST_MANAGED_HEADERS = new Set(["authorization", "proxy-authorization", "cookie", "host"]);
 
 interface ManagedDeviceResponseItem {
   id?: unknown;
@@ -258,6 +259,12 @@ export function createGraphAdapter(options: GraphAdapterOptions): RunGraphApi {
           `RunGraphApi.request: path must start with "/" (got ${JSON.stringify(input.path)}).`,
         );
       }
+      const headers = Object.keys(input.headers ?? {});
+      if (headers.some((name) => GRAPH_HOST_MANAGED_HEADERS.has(name.trim().toLowerCase()))) {
+        throw new Error(
+          "OpenAdminOS manages Graph credentials and the destination. Remove the authorization, proxy-authorization, cookie, or host header and try again.",
+        );
+      }
       const url = buildGraphUrl(baseUrl, input.path, input.query);
       // GET/DELETE typically return either JSON or 204; PATCH/PUT/POST
       // vary. Stay generous — try to decode JSON if the response has
@@ -330,12 +337,8 @@ interface GraphRequestInput {
    * pure rate-limit signal.
    */
   idempotent?: boolean;
-  /**
-   * Adapter base URL — threaded through for telemetry shaping (so the
-   * logger can emit a path-relative URL instead of the full one).
-   * Optional; the request fires regardless.
-   */
-  baseUrl?: string;
+  /** Defines the allowed token destination and the path prefix for logging. */
+  baseUrl: string;
   /** Optional adapter logger; emits debug/info/warn at request boundaries. */
   log?: GraphAdapterLogger;
   /** Audit sink for writes; see GraphAdapterOptions.writeAudit. */
@@ -358,10 +361,16 @@ interface GraphExchange {
 }
 
 async function graphRequest<T>(input: GraphRequestInput): Promise<T> {
+  const destination = URL.parse(input.url);
+  if (!destination || destination.protocol !== "https:" || destination.origin !== new URL(input.baseUrl).origin || destination.username || destination.password) {
+    throw new Error(
+      "OpenAdminOS stopped a request outside the configured Microsoft Graph destination. Check your HTTPS settings or proxy and try again.",
+    );
+  }
   const exchange: GraphExchange = { attempts: 0 };
   if (input.method === "GET") return sendGraphRequest<T>(input, exchange);
   const method = input.method;
-  const path = input.baseUrl ? shortenPath(input.url, input.baseUrl) : input.url.split("?")[0] ?? input.url;
+  const path = shortenPath(input.url, input.baseUrl);
   const sink = input.writeAudit;
   if (!sink) {
     if (input.unauditedWrites === true) return sendGraphRequest<T>(input, exchange);
@@ -429,13 +438,22 @@ export function isGraphHost(hostname: string): boolean {
 }
 
 const WRITE_METHODS = new Set<string>(["POST", "PATCH", "PUT", "DELETE"]);
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+function rejectGraphRedirect(response: Response): void {
+  if (!REDIRECT_STATUSES.has(response.status)) return;
+  void response.body?.cancel().catch(() => undefined);
+  throw new Error(
+    `Microsoft Graph returned a redirect (HTTP ${response.status}). OpenAdminOS stopped this request. Check your network or proxy and try again.`,
+  );
+}
 
 /**
  * A fetch that records every Graph write it sends in the audit sink, as
  * the adapter does: `attempted` before the request and `result` after
- * it. When `attempted` rejects, nothing is sent. Graph reads and other
- * hosts pass through unchanged. Connectors that bring their own Graph
- * client, such as Outlook and Teams, send through it.
+ * it. When `attempted` rejects, nothing is sent. All Graph requests refuse
+ * redirects. Other hosts pass through unchanged. Connectors that bring
+ * their own Graph client, such as Outlook and Teams, send through it.
  */
 export function auditGraphWritesFetch(
   base: typeof fetch,
@@ -445,8 +463,15 @@ export function auditGraphWritesFetch(
   return (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-    if (!isGraphHost(url.hostname) || method === "GET" || method === "HEAD" || method === "OPTIONS") {
-      return base(input, init);
+    if (!isGraphHost(url.hostname)) return base(input, init);
+    if (url.protocol !== "https:") {
+      throw new Error("Microsoft Graph requests require HTTPS. Check the connector endpoint and try again.");
+    }
+    const graphInit: RequestInit = { ...init, redirect: "manual" };
+    if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+      const response = await base(input, graphInit);
+      rejectGraphRedirect(response);
+      return response;
     }
     const path = url.pathname.replace(/^\/(?:v1\.0|beta)(?=\/|$)/, "") || "/";
     if (!WRITE_METHODS.has(method)) {
@@ -477,7 +502,7 @@ export function auditGraphWritesFetch(
     };
     let response: Response;
     try {
-      response = await base(input, init);
+      response = await base(input, graphInit);
     } catch (error) {
       await record({ outcome: "failed", errorClass: init?.signal?.aborted ? "cancelled" : "network-error" });
       throw error;
@@ -491,6 +516,7 @@ export function auditGraphWritesFetch(
         ? {}
         : { errorClass: response.status === 401 ? "unauthorized" as const : response.status === 403 ? "access-denied" as const : "http-error" as const }),
     });
+    rejectGraphRedirect(response);
     return response;
   }) as typeof fetch;
 }
@@ -508,7 +534,7 @@ function classifyWriteFailure(error: unknown, exchange: GraphExchange): GraphWri
 
 async function sendGraphRequest<T>(input: GraphRequestInput, exchange: GraphExchange): Promise<T> {
   const expectJson = input.expectJson ?? true;
-  const shortPath = input.baseUrl ? shortenPath(input.url, input.baseUrl) : input.url;
+  const shortPath = shortenPath(input.url, input.baseUrl);
   const query = extractQuery(input.url);
   const startMs = Date.now();
   let attempt = 0;
@@ -570,10 +596,13 @@ async function sendGraphRequest<T>(input: GraphRequestInput, exchange: GraphExch
           headers,
           signal: controller.signal,
           body: input.body,
+          redirect: "manual",
         });
         exchange.status = response.status;
         const requestId = response.headers?.get("request-id") ?? response.headers?.get("client-request-id");
         if (requestId) exchange.requestId = requestId;
+
+        rejectGraphRedirect(response);
 
         retryable = response.status === 429 || (response.status >= 500 && idempotent);
         if (response.status !== 401 && !(retryable && attempt < input.maxRetries)) {
@@ -665,7 +694,7 @@ async function sendGraphRequest<T>(input: GraphRequestInput, exchange: GraphExch
       }
       const durationMs = Date.now() - startMs;
       if (input.log) {
-        const preview = expectJson
+        const preview = input.method === "GET" && expectJson
           ? buildPreview(parsed)
           : { itemCount: undefined, shape: undefined, sample: undefined, truncated: false };
         const countSuffix =

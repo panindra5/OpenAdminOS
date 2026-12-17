@@ -79,7 +79,7 @@ function parseManifest(manifestPath: string): AgentManifest {
         const method = skill.settings.method;
         const path = skill.settings.path;
         if (isGraphMethod(method) && typeof path === "string") {
-          const op: GraphOperation = { method, path };
+          const op: GraphOperation = { method, path: graphTemplatePath(path) };
           if (Array.isArray(skill.settings.optionalScopes)) op.optionalScopes = skill.settings.optionalScopes.filter((scope): scope is string => typeof scope === "string");
           const select = skill.settings.select;
           if (Array.isArray(select)) {
@@ -119,6 +119,11 @@ function parseManifest(manifestPath: string): AgentManifest {
     graphOperations,
     manifestPath,
   };
+}
+
+/** Graph metadata uses placeholders; template expressions identify the same path segment. */
+function graphTemplatePath(path: string): string {
+  return path.split("/").map(segment => /^\{\{\s*[^{}]+\s*\}\}$/.test(segment) ? "{id}" : segment).join("/");
 }
 
 function isGraphMethod(value: unknown): value is GraphHttpMethod {

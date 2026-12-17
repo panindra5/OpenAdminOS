@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
+  effectiveAgentManifestIssue,
   findRegistryAgentById,
   listAllRegistryAgents,
   listAllRegistryAgentsWithIssues,
@@ -48,6 +49,24 @@ async function userRoot(entries: Record<string, string>): Promise<string> {
 }
 
 describe("registry listing with an invalid local manifest", () => {
+  it("rereads edited manifests and gives callers independent summaries", async () => {
+    const text = manifest("local-devices", "  services:\n    - intune");
+    const root = await userRoot({ "local-devices": text });
+    try {
+      const first = findRegistryAgentById("local-devices", root)!;
+      first.scopes.length = 0;
+      assert.deepEqual(findRegistryAgentById("local-devices", root)?.scopes, ["DeviceManagementManagedDevices.Read.All"]);
+
+      const path = join(root, "local-devices", "manifest.yaml");
+      await writeFile(path, text.replace("Lists managed devices.", "Tracks active devices."));
+      assert.equal(findRegistryAgentById("local-devices", root)?.description, "Tracks active devices.");
+      await writeFile(path, "descriptor: [unclosed\n");
+      assert.ok(effectiveAgentManifestIssue(first));
+      assert.equal(findRegistryAgentById("local-devices", root), undefined);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it("lists the valid agents and one entry per invalid manifest", async () => {
     const root = await userRoot({
       "local-devices": manifest("local-devices", "  services:\n    - intune"),

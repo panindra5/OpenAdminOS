@@ -5,6 +5,7 @@ export * from "./device-control.js";
 import type { RedactionDisclosure, RedactionSettingChange, RedactionSettings } from "./redaction.js";
 import type { NotGrantedService, ServiceId } from "./services.js";
 import type { ManagedPolicyStatus } from "./managed-policy.js";
+import type { AzureBillingAccount, AzureBillingList, AzureBillingOverview } from "./azure-billing.js";
 
 export * from "./services.js";
 export * from "./organizations.js";
@@ -12,6 +13,7 @@ export * from "./managed-policy.js";
 export * from "./redaction.js";
 export * from "./splashtop.js";
 export * from "./sophos.js";
+export type * from "./azure-billing.js";
 
 export type ProviderId =
   | "ollama"
@@ -1167,6 +1169,8 @@ export interface RunRecord {
   /** Host-produced assessment, retained with the reviewed plan in run history. */
   riskAssessment?: WritePlanRiskAssessment;
   tenantId?: string;
+  /** Host fingerprint of the Microsoft connection that prepared an agent write. */
+  graphConnectionBinding?: string;
   /**
    * Accumulated LLM token usage for this run (summed across all LLM
    * calls). Absent when no LLM step has run yet, or when the provider
@@ -3805,6 +3809,8 @@ export interface OpenAdminOSApi {
   readGraphCacheRow(input: GraphCacheDetailRequest): Promise<GraphCacheDetail>;
   browseGraphCache(input: GraphCachePageRequest): Promise<GraphCachePage>;
   getGraphCacheStatus(tenantId?: string): Promise<GraphCacheStatus>;
+  listAzureBillingAccounts(tenantId: string): Promise<AzureBillingList<AzureBillingAccount>>;
+  getAzureBillingOverview(tenantId: string, accountName: string): Promise<AzureBillingOverview>;
   getDriftTimeline?(input: DriftTimelineInput): Promise<DriftTimelineResult>;
   getDriftEntryDetail?(input: DriftEntryDetailInput): Promise<DriftEntryDetail>;
   getDriftObjectHistory?(

@@ -400,6 +400,13 @@
           "children": []
         },
         {
+          "title": "Revoke user sign-in sessions",
+          "source": "generated/agents/revoke-user-sessions.md",
+          "route": "agents/revoke-user-sessions",
+          "path": "agents/revoke-user-sessions",
+          "children": []
+        },
+        {
           "title": "Risky user triage",
           "source": "generated/agents/risky-sign-in-triage.md",
           "route": "agents/risky-sign-in-triage",
@@ -636,6 +643,10 @@
     {
       "source": "generated/agents/os-update-posture",
       "destination": "agents/os-update-posture"
+    },
+    {
+      "source": "generated/agents/revoke-user-sessions",
+      "destination": "agents/revoke-user-sessions"
     },
     {
       "source": "generated/agents/risky-sign-in-triage",

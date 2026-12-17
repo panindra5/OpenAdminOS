@@ -71,6 +71,7 @@
 - [Intune RBAC Hardener](generated/agents/intune-rbac-hardener.md)
 - [Offboarding agent](generated/agents/offboarding-agent.md)
 - [OS update posture](generated/agents/os-update-posture.md)
+- [Revoke user sign-in sessions](generated/agents/revoke-user-sessions.md)
 - [Risky user triage](generated/agents/risky-sign-in-triage.md)
 - [Secure Score prioritizer](generated/agents/secure-score-prioritizer.md)
 - [Sign-in failure explainer](generated/agents/sign-in-failure-explainer.md)

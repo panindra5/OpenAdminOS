@@ -71,6 +71,9 @@
     "appId": "com.openadminos.desktop",
     "productName": "OpenAdminOS",
     "electronVersion": "42.8.1",
+    "electronFuses": {
+      "enableNodeCliInspectArguments": false
+    },
     "directories": {
       "output": "release"
     },

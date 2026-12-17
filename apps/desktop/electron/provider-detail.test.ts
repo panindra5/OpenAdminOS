@@ -3,6 +3,7 @@ import { afterEach, it, mock } from "node:test";
 import { providerCatalog } from "@openadminos/agent-sdk";
 import { createOllamaLlm } from "@openadminos/runtime";
 import { checkOllama, ollamaModelIsOnDevice } from "./provider-detail.js";
+import { loopbackTransport } from "./retrieval/direct-fetch.js";
 
 afterEach(() => mock.restoreAll());
 const provider = providerCatalog.find((p) => p.id === "ollama")!;
@@ -133,14 +134,16 @@ it("keeps a known family when a check reads a reply without a model list", async
 });
 
 it("detects Cloud aliases and suffixes while preferring an installed local default", async () => {
-  mock.method(globalThis, "fetch", async (url: string) => url.endsWith("/api/tags")
+  const respond = async (url: string) => url.endsWith("/api/tags")
     ? Response.json({ models: [
         { model: "alias:latest", remote_host: "https://ollama.com" },
         { name: "glm-4.6:cloud" },
         { name: "gpt-oss:120b-cloud" },
         { model: "writer:latest" },
       ] })
-    : Response.json({ capabilities: ["completion"] }));
+    : Response.json({ capabilities: ["completion"] });
+  mock.method(globalThis, "fetch", respond);
+  mock.method(loopbackTransport, "fetch", respond);
 
   const result = await checkOllama(provider);
   assert.deepEqual(result.remoteModels, ["alias:latest", "glm-4.6:cloud", "gpt-oss:120b-cloud"]);

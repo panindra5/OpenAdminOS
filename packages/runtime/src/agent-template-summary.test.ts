@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
-import type { AgentTemplate, GraphOperation, TemplateStep } from "@openadminos/agent-sdk";
+import type { GraphOperation, TemplateStep } from "@openadminos/agent-sdk";
 
 import {
   agentTemplateToRegistrySummary,

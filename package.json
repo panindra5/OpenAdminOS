@@ -8,6 +8,10 @@
   ],
   "scripts": {
     "dev": "npm run dev -w @openadminos/desktop",
+    "preview:electrobun": "node scripts/electrobun-preview.mjs",
+    "build:electrobun": "node scripts/electrobun-preview.mjs --build-only",
+    "test:electrobun": "node --import tsx --test apps/desktop/electrobun/workflow.test.ts",
+    "benchmark:electrobun": "node scripts/benchmark-electrobun.mjs",
     "build": "npm run build -w @openadminos/desktop",
     "typecheck": "npm run typecheck -w @openadminos/agent-sdk && npm run typecheck -w @openadminos/connector-teams && npm run typecheck -w @openadminos/connector-whatsapp-web && npm run typecheck -w @openadminos/connector-outlook && npm run typecheck -w @openadminos/connector-slack && npm run typecheck -w @openadminos/connector-discord && npm run typecheck -w @openadminos/connector-signal && npm run typecheck -w @openadminos/runtime && npm run typecheck -w @openadminos/qa-graph && npm run typecheck -w @openadminos/desktop",
     "qa": "npm run qa -w @openadminos/qa-graph",

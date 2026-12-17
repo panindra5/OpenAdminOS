@@ -7,6 +7,7 @@ import { Button } from "./components/Button";
 import { IconChat, IconWarning } from "./components/icons";
 import { EmptyState } from "./components/ui";
 import { ServiceGate } from "./components/ServiceAccess";
+import { AZURE_BILLING_PATH } from "./shared/azure-billing-route";
 
 const Office = lazy(() => import("./pages/Office"));
 const Agents = lazy(() => import("./pages/Agents"));
@@ -16,6 +17,7 @@ const IntuneChat = lazy(() => import("./pages/IntuneChat"));
 const Changes = lazy(() => import("./pages/Changes"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Connections = lazy(() => import("./pages/Connections"));
+const AzureBilling = lazy(() => import("./pages/AzureBilling"));
 const RunResult = lazy(() => import("./pages/RunResult"));
 const MenuBarCompanion = lazy(() => import("./pages/MenuBarCompanion"));
 
@@ -93,6 +95,7 @@ export default function App() {
             <Route path="/workspaces" element={<WorkspacesRedirect />} />
             <Route path="/workspaces/:workspaceId" element={<WorkspaceDetailRedirect />} />
             <Route path="/connections" element={<Connections />} />
+            <Route path={AZURE_BILLING_PATH} element={<AzureBilling />} />
             <Route path="/connectors" element={<ConnectionsRedirect />} />
             <Route path="/connectors/:connectorId" element={<LegacyConnectorRedirect />} />
             <Route path="/settings/tenants" element={<ConnectionsRedirect />} />

@@ -1,0 +1,83 @@
+# yaml-language-server: $schema=../../schemas/agent-template.schema.json
+descriptor:
+  id: revoke-user-sessions
+  name: Revoke user sign-in sessions
+  description: Review and revoke sign-in sessions for one selected Entra member user.
+  version: 0.1.0
+  minAppVersion: 0.8.2-nightly.20261217000000
+  author:
+    name: OpenAdminOS
+    handle: openadminos
+    verified: true
+  category: policies
+  tier: agent
+  requiresEntraTier: free
+  services: [entra]
+  mode: write
+  writeLimits:
+    maxActions: 1
+skills:
+  - id: selected_id
+    format: transform
+    label: Validate selected user
+    settings:
+      kind: directory-user-id
+      source: "{{ settings.userId }}"
+  - id: user
+    format: graph
+    label: Verify selected user
+    detail: Reads the selected user in the active organization.
+    settings:
+      method: GET
+      path: "/users/{{ selected_id.output }}"
+      select: [id, displayName, userPrincipalName, userType]
+      scopes: [User.Read.All]
+  - id: verified_user
+    format: transform
+    label: Check user identity
+    settings:
+      kind: directory-user-record
+      source: "{{ user.output }}"
+      userId: "{{ selected_id.output }}"
+  - id: explain
+    format: llm
+    label: Explain session revocation
+    settings:
+      system: Explain only the supplied facts, without adding recommendations or claims.
+      prompt: >-
+        Explain in one sentence that revoking sign-in sessions requires the user
+        to sign in again and may take several minutes. It does not disable the account.
+      temperature: 0.1
+      maxTokens: 100
+  - id: revoke
+    format: write
+    label: Revoke sign-in sessions
+    settings:
+      kind: graph-write
+      source: "{{ verified_user.output }}"
+      confirmationPhrase: REVOKE 1 USER SESSION
+      summary: "Proposed change. No sessions have been revoked yet. {{ explain.output.text }}"
+      scopes: [User.RevokeSessions.All]
+      actionTemplate:
+        label: "Revoke sign-in sessions for {{ item.displayName }} ({{ item.userPrincipalName }})"
+        description: The user will need to sign in again. This does not disable the account. Revocation can take several minutes.
+        severity: destructive
+        metadata:
+          userId: "{{ item.id }}"
+          userPrincipalName: "{{ item.userPrincipalName }}"
+        request:
+          method: POST
+          path: "/users/{{ item.id }}/revokeSignInSessions"
+definition:
+  settings:
+    - id: userId
+      label: User
+      type: string
+      picker: entra-user
+      required: true
+      description: Select one member user in the active organization.
+  triggers:
+    - id: manual
+      kind: manual
+  result:
+    summary: "{{ explain.output.text }}"

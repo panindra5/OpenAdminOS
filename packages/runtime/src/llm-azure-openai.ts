@@ -260,6 +260,9 @@ function buildChatCompletionsUrl(input: {
   } catch {
     throw new Error("Azure OpenAI endpoint is not a valid URL.");
   }
+  if (base.protocol !== "https:" || base.username || base.password) {
+    throw new Error("Enter a valid HTTPS Azure OpenAI endpoint in Settings. Use the separate API key field for credentials.");
+  }
   const path = [
     base.pathname.replace(/\/+$/, ""),
     "openai",
@@ -304,7 +307,7 @@ async function postAzureChatCompletion(input: {
       body: JSON.stringify(
         createChatRequestBody({ ...input.opts, stream: input.stream }, input.imageModel),
       ),
-      ...(input.imageModel ? { redirect: "error" as const } : {}),
+      redirect: "manual",
       signal: controller.signal,
     });
   } catch (error) {
@@ -322,6 +325,10 @@ async function postAzureChatCompletion(input: {
     input.opts.signal?.removeEventListener("abort", abortFromCaller);
   }
 
+  if (response.status >= 300 && response.status < 400) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new Error("Azure OpenAI returned a redirect. Enter the final HTTPS deployment endpoint in Settings and try again.");
+  }
   if (!response.ok) {
     throw new Error(await azureOpenAiHttpError(response));
   }

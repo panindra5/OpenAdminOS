@@ -4,7 +4,6 @@ import { gatewayAudit, originFields, originKey, otherDeviceControlSession } from
 import type { GatewayDeviceTool } from "./gateway/device-control.js";
 import type { GatewayRedactionContext } from "./gateway/redaction.js";
 import type { GatewayClientIdentity } from "./gateway/server.js";
-import { directFetch } from "./retrieval/direct-fetch.js";
 import { DesktopControlSession } from "./device-control/desktop/session.js";
 import { desktopHelperPath, DesktopMcpHelperClient, type HelperOptions } from "./device-control/desktop/helper-client.js";
 import { permitsDesktopCapture } from "./device-control/desktop-policy.js";
@@ -22,6 +21,7 @@ import { redactSupportSecrets } from "./support-issue-format.js";
 import type { ChatDateTimeLocale } from "../src/shared/chat-date-time.js";
 import { activeModelProvider, isOnDeviceModel, providerForModel } from "@openadminos/agent-sdk";
 import { OfficeService } from "./office.js";
+import { AZURE_BILLING_SCOPE, getAzureBillingOverview, listAzureBillingAccounts } from "./azure-billing.js";
 import { describeNetworkFailure, timeoutWhenAborted, type ProxyResolver } from "./network-failure.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -391,7 +391,7 @@ import { definitionForResource } from "./intune-chat/planner.js";
 import { DriftService } from "./intune-chat/drift/service.js";
 import { GatewayService, type GatewayConfig, type GatewayConfigContext } from "./gateway/service.js";
 import {
-  fetchLoopback,
+  fetchOnDeviceModel,
   RetrievalIndex,
   ollamaEmbedQuery,
   type RetrievalStatus,
@@ -410,7 +410,7 @@ import {
 } from "./retrieval/install.js";
 import { DataFolderSealedError, dataFolderSealed, sealDataFolder, unsealDataFolder } from "./data-folder-seal.js";
 import { LOCAL_RESET_MARKER_FILES } from "./local-reset.js";
-import { LocalResetInProgressError, OrganizationBoundaryError, RunService, gatewayRejectionCoolingDown, scheduleModelDestination, type RunGraphExecution, type SplashtopRunClient } from "./runs.js";
+import { LocalResetInProgressError, OrganizationBoundaryError, RunService, assertGraphConnection, gatewayRejectionCoolingDown, scheduleModelDestination, type RunGraphExecution, type SplashtopRunClient } from "./runs.js";
 import { RunDeliveryService } from "./run-delivery.js";
 import {
   OUTLOOK_CONNECTOR_ID,
@@ -882,6 +882,12 @@ function gatewayUnboundFrom(tenantId: string): (config: GatewayConfig) => Gatewa
 /** A sample tenant written by an earlier version: marked "sample", or the pilot tenant's id. */
 function isLegacySampleTenant(tenant: TenantRecord): boolean {
   return (tenant as { kind?: unknown }).kind === "sample" || tenant.id === LEGACY_SAMPLE_TENANT_ID;
+}
+
+function azureBillingConnectionKey(state: Pick<PersistedState, "activeTenantId" | "tenants"> | undefined): string | undefined {
+  const tenant = state?.tenants.find(entry => entry.id === state.activeTenantId);
+  if (!tenant?.homeAccountId || isLegacySampleTenant(tenant)) return undefined;
+  return JSON.stringify([tenant.id, tenant.connectionId, tenant.homeAccountId, tenant.appRegistration?.clientId, tenant.appRegistration?.authority]);
 }
 
 const AUDIT_LOG_SCHEMA_VERSION = 1;
@@ -2492,6 +2498,7 @@ export class AppStateStore {
   }
 
   close(): void {
+    this.cancelAzureBilling("OpenAdminOS closed the Billing view.");
     this.stopEmbeddingModelDownload();
     this.whatsappWebClientInstance?.dispose();
     void this.gatewayService.stop();
@@ -2591,6 +2598,7 @@ export class AppStateStore {
    */
   markLocalResetCommitted(): void {
     this.localResetCommitted = true;
+    this.cancelAzureBilling("OpenAdminOS is resetting.");
     this.embeddingDownload?.abort(new Error("OpenAdminOS is resetting."));
     this.auditLog.freezeSideFiles();
     // The work that writes on its own stops first, so a guard that failed
@@ -4448,6 +4456,107 @@ export class AppStateStore {
    */
   withTenantLease<T>(tenantId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
     return this.tenantLifecycle.withTenantLease(tenantId, (lease) => work(lease.signal));
+  }
+
+  listAzureBillingAccounts(tenantId: string) {
+    return this.withAzureBilling(tenantId, true, listAzureBillingAccounts);
+  }
+
+  getAzureBillingOverview(tenantId: string, accountName: string) {
+    return this.withAzureBilling(tenantId, false, context => getAzureBillingOverview(context, accountName, this.clock()));
+  }
+
+  private azureBillingRequest: AbortController | undefined;
+
+  cancelAzureBilling(message = "The Billing view closed. Reopen Azure Billing to try again."): void {
+    this.azureBillingRequest?.abort(new Error(message));
+  }
+
+  private async withAzureBilling<T>(
+    tenantId: string,
+    interactive: boolean,
+    load: (context: Parameters<typeof listAzureBillingAccounts>[0]) => Promise<T>,
+  ): Promise<T> {
+    if (this.localResetStarted) throw new Error("OpenAdminOS is resetting. Reopen Azure Billing after it restarts.");
+    if (this.azureBillingRequest) throw new Error("An Azure Billing request is still running. Wait for it to finish and try again.");
+    const request = new AbortController();
+    this.azureBillingRequest = request;
+    return this.withTenantLease(tenantId, async lifecycleSignal => {
+      const leaseSignal = AbortSignal.any([lifecycleSignal, request.signal]);
+      const current = await this.read();
+      leaseSignal.throwIfAborted();
+      const tenant = current.activeTenantId === tenantId ? current.tenants.find(item => item.id === tenantId) : undefined;
+      const connection = azureBillingConnectionKey(current);
+      if (!tenant || !connection) {
+        throw new Error("Connect the active Microsoft organization before loading Azure Billing.");
+      }
+      const assertCurrent = async (signal: AbortSignal) => {
+        const latest = await this.read();
+        signal.throwIfAborted();
+        if (azureBillingConnectionKey(latest) !== connection) {
+          throw new Error("The active Microsoft connection changed. Reopen Azure Billing and refresh the accounts.");
+        }
+      };
+      const authSignal = AbortSignal.any([leaseSignal, AbortSignal.timeout(interactive ? 300_000 : 15_000)]);
+      const client = this.msalClientForTenant(tenant);
+      const session = createTenantSession({
+        client,
+        ...connectedAccountOf(tenant),
+        authority: tenant.appRegistration?.authority,
+        signal: authSignal,
+        forceRefresh: interactive,
+        ...(interactive ? {
+          acquireInteractive: (scopes: string[]) => this.interactiveSignIn({
+            client,
+            scopes,
+            openBrowser: async url => {
+              await assertCurrent(authSignal);
+              await this.openBrowser(url);
+            },
+            signal: authSignal,
+            ...signInTargetFor(tenant),
+          }),
+        } : {}),
+      });
+      let accessToken: string;
+      try {
+        await assertCurrent(authSignal);
+        accessToken = await session.acquireTokenForScopes([AZURE_BILLING_SCOPE]);
+      } catch (error) {
+        leaseSignal.throwIfAborted();
+        await assertCurrent(leaseSignal);
+        if (error instanceof TenantAccountMismatchError) {
+          throw new Error("Azure Billing sign-in used a different Microsoft account or directory. Sign in as the account shown in Connections.");
+        }
+        if (error instanceof Error && error.name === "TenantConnectCancelledError" && !authSignal.aborted) {
+          throw new Error("Azure Billing sign-in was cancelled. Choose Connect Azure Billing to try again.");
+        }
+        throw new Error(interactive
+          ? "Azure Billing could not get Microsoft access. Use the connected admin account and check that its app registration allows delegated Azure Service Management access."
+          : "Azure Billing needs Microsoft sign-in. Choose Refresh accounts to reconnect.");
+      }
+      const signal = AbortSignal.any([leaseSignal, AbortSignal.timeout(45_000)]);
+      const guardedFetch = this.tenantLifecycle.guardedFetch(tenantId);
+      try {
+        const result = await load({
+          tenantId,
+          accessToken,
+          signal,
+          fetch: async (input, init) => {
+            await assertCurrent(signal);
+            return guardedFetch(input, init);
+          },
+        });
+        await assertCurrent(signal);
+        return result;
+      } catch (error) {
+        leaseSignal.throwIfAborted();
+        if (signal.aborted) throw new Error("Azure Billing timed out. Refresh to try again.");
+        throw error;
+      }
+    }).finally(() => {
+      this.azureBillingRequest = undefined;
+    });
   }
 
   private requireIntelligenceStore(): IntelligenceSqliteStore {
@@ -10440,7 +10549,7 @@ Return ONLY the YAML manifest. Do not include any commentary, headings, or markd
       return protect(createOllamaLlm({
         endpoint,
         ...(defaultModel ? { defaultModel } : {}),
-        ...(isLocal ? { imageFetch: directFetch } : {}),
+        ...(isLocal ? { onDeviceFetch: fetchOnDeviceModel } : {}),
       }), false, isLocal ? endpoint : undefined,
         isRemoteBackedModel(provider, defaultModel) ? defaultModel : undefined);
     }
@@ -10454,7 +10563,7 @@ Return ONLY the YAML manifest. Do not include any commentary, headings, or markd
       return protect(createLmStudioLlm({
         endpoint,
         ...(defaultModel ? { defaultModel } : {}),
-        ...(isLocal ? { imageFetch: directFetch } : {}),
+        ...(isLocal ? { onDeviceFetch: fetchOnDeviceModel } : {}),
       }), isLocal);
     }
     if (providerId === "lemonade") {
@@ -10467,12 +10576,7 @@ Return ONLY the YAML manifest. Do not include any commentary, headings, or markd
       return protect(createLemonadeLlm({
         endpoint,
         ...(defaultModel ? { defaultModel } : {}),
-        ...(local ? {
-          imageFetch: async (url, init) => {
-            const target = url instanceof Request ? url.url : String(url);
-            return (await fetchLoopback(target, "", init ?? {})).response;
-          },
-        } : {}),
+        ...(local ? { onDeviceFetch: fetchOnDeviceModel } : {}),
       }), local);
     }
     if (providerId === "anthropic") {
@@ -10554,6 +10658,15 @@ Return ONLY the YAML manifest. Do not include any commentary, headings, or markd
         NO_MICROSOFT_365_ORGANIZATION("running agents"),
       );
     }
+    const binding = execution?.graphConnectionBinding;
+    const checkConnection = () => {
+      if (binding) {
+        const current = this.lastReadSnapshot?.tenants.find((entry) => entry.id === tenant.id);
+        assertGraphConnection(binding, current);
+      }
+    };
+    if (binding) assertGraphConnection(binding, tenant);
+    checkConnection();
     const scopes = (agentScopes ?? []).filter((scope) => scope.length > 0);
     const client = this.msalClientForTenant(tenant);
     const openBrowser = this.openBrowser;
@@ -10564,12 +10677,14 @@ Return ONLY the YAML manifest. Do not include any commentary, headings, or markd
       homeAccountId: tenant.homeAccountId,
       authority: tenant.appRegistration?.authority,
       acquireInteractive: async (requestedScopes: string[]) => {
+        checkConnection();
         if (execution) {
           execution.signal.throwIfAborted();
           if (!execution.allowInteractive) {
             throw new Error("Scheduled run needs Microsoft sign-in or additional permissions. Run the agent manually and complete sign-in, then retry the schedule.");
           }
           await execution.onAuthRequired();
+          checkConnection();
         } else {
           // Chat and cache refresh may re-authenticate an expired session,
           // but never widen consent: only already granted scopes can reach
@@ -10597,6 +10712,7 @@ Return ONLY the YAML manifest. Do not include any commentary, headings, or markd
           signal: execution?.signal,
           ...signInTargetFor(tenant),
         });
+        checkConnection();
         assertSignedInAccount(result, connectedAccountOf(tenant));
         return result;
       },
@@ -10613,6 +10729,7 @@ Return ONLY the YAML manifest. Do not include any commentary, headings, or markd
     const recordTokenScopes = <T extends string | { accessToken: string; scopes?: readonly string[] }>(
       acquired: T,
     ): T => {
+      checkConnection();
       if (typeof acquired !== "string") {
         const grants = grantsFromTokenScopes(acquired.scopes).filter((grant) => !recorded.has(grant));
         if (grants.length > 0) {
@@ -10645,7 +10762,10 @@ Return ONLY the YAML manifest. Do not include any commentary, headings, or markd
         const adapter = (requestedScopes: string[], provideToken: typeof tokenProvider) => this.graphFactory
           ? this.graphFactory({ tenantId: tenant.id, scopes: requestedScopes, log, writeAudit: this.graphWriteAudit(tenant.id, tenant, execution?.audit) })
           : createGraphAdapter({ tokenProvider: provideToken, log, signal: execution?.signal,
-              fetchImpl: this.tenantLifecycle.guardedFetch(tenant.id),
+              fetchImpl: this.tenantLifecycle.guardedFetch(tenant.id, (input, init) => {
+                checkConnection();
+                return fetch(input, init);
+              }),
               writeAudit: this.graphWriteAudit(tenant.id, tenant, execution?.audit),
               accessContext: (method, path) => ({
                 requiredScopes: lookupEndpoint(method, path)?.scopesDelegated,
@@ -10656,7 +10776,16 @@ Return ONLY the YAML manifest. Do not include any commentary, headings, or markd
         const graph = adapter(scopes, tokenProvider);
         return {
           ...graph,
+          listManagedDevices: async () => {
+            checkConnection();
+            return graph.listManagedDevices();
+          },
+          retireManagedDevice: async (id) => {
+            checkConnection();
+            return graph.retireManagedDevice(id);
+          },
           request: async ({ optionalScopes, ...request }) => {
+            checkConnection();
             if (!optionalScopes?.length) return graph.request(request);
             const granted = grantedScopeSet(tenant);
             if (request.method !== "GET" || optionalScopes.some(scope => !granted.has(scope))) {
@@ -11605,6 +11734,9 @@ Return ONLY the YAML manifest. Do not include any commentary, headings, or markd
       });
       this.writeGeneration += 1;
       this.lastReadSnapshot = state;
+      if (this.azureBillingRequest && azureBillingConnectionKey(previous) !== azureBillingConnectionKey(state)) {
+        this.cancelAzureBilling("The active Microsoft connection changed. Reopen Azure Billing and refresh the accounts.");
+      }
       const controller = this.portalController;
       if (controller && !controller.eligible(state)) {
         void controller.stop("organization-changed").catch((error: unknown) => console.error("[device-control] Portal stop failed", error));

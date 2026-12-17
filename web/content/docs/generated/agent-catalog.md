@@ -21,6 +21,7 @@ Last updated: 2026-12-08 · `49c1efcb`.
 | [Intune RBAC Hardener](agents/intune-rbac-hardener.md) | `write` | `agent` | `devices` | `free` | `DeviceManagementRBAC.Read.All`<br>`RoleManagement.Read.Directory`<br>`User.Read.All`<br>`GroupMember.Read.All`<br>`DeviceManagementRBAC.ReadWrite.All` |
 | [Offboarding agent](agents/offboarding-agent.md) | `write` | `agent` | `devices` | `free` | `DeviceManagementManagedDevices.Read.All`<br>`Device.Read.All`<br>`DeviceManagementManagedDevices.PrivilegedOperations.All` |
 | [OS update posture](agents/os-update-posture.md) | `read` | `dashboard` | `updates` | `free` | `DeviceManagementManagedDevices.Read.All` |
+| [Revoke user sign-in sessions](agents/revoke-user-sessions.md) | `write` | `agent` | `policies` | `free` | `User.Read.All`<br>`User.RevokeSessions.All` |
 | [Risky user triage](agents/risky-sign-in-triage.md) | `read` | `agent` | `policies` | `p2` | `IdentityRiskyUser.Read.All` |
 | [Secure Score prioritizer](agents/secure-score-prioritizer.md) | `read` | `agent` | `policies` | `free` | `SecurityEvents.Read.All` |
 | [Sign-in failure explainer](agents/sign-in-failure-explainer.md) | `read` | `agent` | `policies` | `p1` | `AuditLog.Read.All` |

@@ -89,11 +89,15 @@ describe("interactive tenant sign-in listener", () => {
           }
         }
         assert.ok(redirectUri);
+        await request.openBrowser("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=expected");
         assert.equal((await fetch(`${redirectUri}/favicon.ico`)).status, 204);
-        await fetch(`${redirectUri}/?code=authorization-code`);
+        assert.equal((await fetch(`${redirectUri}/?code=authorization-code`)).status, 400);
+        assert.equal((await fetch(`${redirectUri}/?code=authorization-code&state=other`)).status, 400);
+        assert.equal((await fetch(`${redirectUri}/?code=authorization-code&state=expected&state=expected`)).status, 400);
+        await fetch(`${redirectUri}/?code=authorization-code&state=expected&other=ignored`);
         const response = await authorization;
         request.loopbackClient!.closeServer();
-        assert.equal(response.code, "authorization-code");
+        assert.deepEqual(response, { code: "authorization-code", state: "expected" });
         return {
           accessToken: "test-token",
         } as AuthenticationResult;
@@ -124,12 +128,15 @@ describe("interactive tenant sign-in listener", () => {
           }
         }
         assert.ok(redirectUri);
+        await request.openBrowser("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=expected");
         const success = await (await fetch(`${redirectUri}/`)).text();
         assert.match(success, /Sign-in complete/);
 
-        const description = encodeURIComponent("AADSTS65004: <script>x</script>\r\nTrace ID: abc");
-        const failure = await fetch(`${redirectUri}/?error=access_denied&error_description=${description}`);
+        const description = encodeURIComponent("AADSTS65004: <script>x</script> a$`b$&c$$d\r\nTrace ID: abc");
+        const failure = await fetch(`${redirectUri}/?state=expected&error=access_denied&error_description=${description}`);
         assert.match(failure.headers.get("content-type") ?? "", /text\/html/);
+        assert.equal(failure.headers.get("cache-control"), "no-store");
+        assert.equal(failure.headers.get("referrer-policy"), "no-referrer");
         const html = await failure.text();
         assert.match(html, /Sign-in did not complete/);
         assert.match(html, /<strong>access_denied<\/strong>AADSTS65004: &#60;script&#62;x&#60;\/script&#62;/);
@@ -137,15 +144,8 @@ describe("interactive tenant sign-in listener", () => {
         assert.doesNotMatch(html, /Trace ID/);
         assert.doesNotMatch(html, /oa:error-detail/);
 
-        // String.replace expands $` $& $' $$ in a string replacement; the
-        // untrusted text must be inserted literally.
-        const patterns = encodeURIComponent("a$`b$&c$$d");
-        const literal = await (
-          await fetch(`${redirectUri}/?error=${patterns}&error_description=${patterns}`)
-        ).text();
-        assert.match(literal, /<strong>a\$`b\$&#38;c\$\$d<\/strong>a\$`b\$&#38;c\$\$d<\/div>/);
-        assert.equal(literal.match(/<!doctype/g)?.length, 1);
-        assert.doesNotMatch(literal, /oa:error-detail/);
+        assert.ok(html.includes("a$`b$&#38;c$$d</div>"));
+        assert.equal(html.match(/<!doctype/g)?.length, 1);
 
         const response = await authorization;
         request.loopbackClient!.closeServer();

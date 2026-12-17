@@ -12,7 +12,7 @@ This reference shows which agents require each Microsoft Graph scope, grouped by
 
 | Scope | Part | Agents |
 | --- | --- | --- |
-| `User.Read.All` | Users and groups | [Intune RBAC & Blast-Radius Auditor](../agents/intune-rbac-auditor.md)<br>[Intune RBAC Hardener](../agents/intune-rbac-hardener.md)<br>[Stale guest cleanup](../agents/stale-guest-cleanup.md)<br>[User license overview](../agents/user-license-overview.md) |
+| `User.Read.All` | Users and groups | [Intune RBAC & Blast-Radius Auditor](../agents/intune-rbac-auditor.md)<br>[Intune RBAC Hardener](../agents/intune-rbac-hardener.md)<br>[Revoke user sign-in sessions](../agents/revoke-user-sessions.md)<br>[Stale guest cleanup](../agents/stale-guest-cleanup.md)<br>[User license overview](../agents/user-license-overview.md) |
 | `GroupMember.Read.All` | Users and groups | [Intune RBAC & Blast-Radius Auditor](../agents/intune-rbac-auditor.md)<br>[Intune RBAC Hardener](../agents/intune-rbac-hardener.md) |
 | `Organization.Read.All` | Users and groups | None |
 | `DeviceManagementManagedDevices.Read.All` | Devices and configuration | [Compliance overview](../agents/compliance-overview.md)<br>[Find inactive devices](../agents/find-inactive-devices.md)<br>[Intune Device Posture Auditor](../agents/intune-device-posture-auditor.md)<br>[Intune RBAC & Blast-Radius Auditor](../agents/intune-rbac-auditor.md)<br>[Offboarding agent](../agents/offboarding-agent.md)<br>[OS update posture](../agents/os-update-posture.md)<br>[Tenant health report](../agents/tenant-health-report.md) |
@@ -29,7 +29,7 @@ This reference shows which agents require each Microsoft Graph scope, grouped by
 
 | Scope | Part | Agents |
 | --- | --- | --- |
-| `User.Read.All` | Users and groups | [Intune RBAC & Blast-Radius Auditor](../agents/intune-rbac-auditor.md)<br>[Intune RBAC Hardener](../agents/intune-rbac-hardener.md)<br>[Stale guest cleanup](../agents/stale-guest-cleanup.md)<br>[User license overview](../agents/user-license-overview.md) |
+| `User.Read.All` | Users and groups | [Intune RBAC & Blast-Radius Auditor](../agents/intune-rbac-auditor.md)<br>[Intune RBAC Hardener](../agents/intune-rbac-hardener.md)<br>[Revoke user sign-in sessions](../agents/revoke-user-sessions.md)<br>[Stale guest cleanup](../agents/stale-guest-cleanup.md)<br>[User license overview](../agents/user-license-overview.md) |
 | `GroupMember.Read.All` | Users and groups | [Intune RBAC & Blast-Radius Auditor](../agents/intune-rbac-auditor.md)<br>[Intune RBAC Hardener](../agents/intune-rbac-hardener.md) |
 | `Organization.Read.All` | Users and groups | None |
 | `RoleEligibilitySchedule.Read.Directory` | PIM eligibility reads | None |
@@ -45,6 +45,7 @@ This reference shows which agents require each Microsoft Graph scope, grouped by
 | `IdentityRiskyUser.Read.All` | Sign-in logs | [Risky user triage](../agents/risky-sign-in-triage.md) |
 | `Directory.Read.All` | Run time only | [Tenant change audit](../agents/tenant-change-audit.md) |
 | `User.ReadWrite.All` | Run time only | [Stale guest cleanup](../agents/stale-guest-cleanup.md) |
+| `User.RevokeSessions.All` | Run time only | [Revoke user sign-in sessions](../agents/revoke-user-sessions.md) |
 
 ## Defender
 

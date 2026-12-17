@@ -83,6 +83,8 @@ export interface OpenAiCompatibleModel {
 }
 
 export interface OpenAiCompatibleProviderOptions {
+  /** The desktop transport for requests to a model server on this device. */
+  onDeviceFetch?: typeof fetch;
   /** Optional direct transport for image-bearing requests to the on-device server. */
   imageFetch?: typeof fetch;
   endpoint?: string;
@@ -161,8 +163,9 @@ export function createOpenAiCompatibleLlm(
   const readModelList = async (signal: AbortSignal, callerSignal: AbortSignal | undefined, imageCatalog = false) => {
     let response: Response;
     try {
-      response = imageCatalog && options.imageFetch
-        ? await options.imageFetch(modelsUrl, { signal, redirect: "error" })
+      const send = (imageCatalog ? options.imageFetch : undefined) ?? options.onDeviceFetch;
+      response = send
+        ? await send(modelsUrl, { signal, redirect: imageCatalog ? "error" : "manual" })
         : await fetchLocal(modelsUrl, { signal });
     } catch (error) {
       throw requestError(error, modelsUrl, callerSignal);
@@ -244,6 +247,7 @@ export function createOpenAiCompatibleLlm(
       if (!model) {
         throw new Error(server.noModelMessage);
       }
+      requireModelPromptTransport(name, url);
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -255,7 +259,7 @@ export function createOpenAiCompatibleLlm(
       }
 
       const images = supportsImageInput && opts.images?.length ? opts.images : undefined;
-      const send = images ? options.imageFetch ?? fetch : fetch;
+      const send = (images ? options.imageFetch : undefined) ?? options.onDeviceFetch ?? fetch;
       let response: Response;
       try {
         await ensureListed(model, Boolean(images), controller.signal, opts.signal);
@@ -265,7 +269,7 @@ export function createOpenAiCompatibleLlm(
             headers: { "content-type": "application/json" },
             body: JSON.stringify(createChatRequestBody({ ...opts, images, model, stream: false })),
             signal: controller.signal,
-            redirect: images ? "error" : modelServerRedirect(url),
+            redirect: images ? "error" : "manual",
           });
         } catch (error) {
           throw requestError(error, url, opts.signal);
@@ -275,7 +279,7 @@ export function createOpenAiCompatibleLlm(
         opts.signal?.removeEventListener("abort", abortFromCaller);
       }
 
-      if (isRefusedRedirect(response, url)) throw new Error(redirectRefusedDetail(name, url));
+      rejectModelPromptRedirect(response, name, url);
       if (!response.ok) {
         const detail = await response.text().catch(() => "");
         throw (await contextOverflow(detail, model, opts)) ??
@@ -302,6 +306,7 @@ export function createOpenAiCompatibleLlm(
       if (!model) {
         throw new Error(server.noModelMessage);
       }
+      requireModelPromptTransport(name, url);
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -313,7 +318,7 @@ export function createOpenAiCompatibleLlm(
       }
 
       const images = supportsImageInput && opts.images?.length ? opts.images : undefined;
-      const send = images ? options.imageFetch ?? fetch : fetch;
+      const send = (images ? options.imageFetch : undefined) ?? options.onDeviceFetch ?? fetch;
       let response: Response;
       try {
         await ensureListed(model, Boolean(images), controller.signal, opts.signal);
@@ -323,7 +328,7 @@ export function createOpenAiCompatibleLlm(
             headers: { "content-type": "application/json" },
             body: JSON.stringify(createChatRequestBody({ ...opts, images, model, stream: true })),
             signal: controller.signal,
-            redirect: images ? "error" : modelServerRedirect(url),
+            redirect: images ? "error" : "manual",
           });
         } catch (error) {
           throw requestError(error, url, opts.signal);
@@ -337,7 +342,7 @@ export function createOpenAiCompatibleLlm(
       if (!response.ok) {
         clearTimeout(timer);
         opts.signal?.removeEventListener("abort", abortFromCaller);
-        if (isRefusedRedirect(response, url)) throw new Error(redirectRefusedDetail(name, url));
+        rejectModelPromptRedirect(response, name, url);
         const detail = await response.text().catch(() => "");
         throw (await contextOverflow(detail, model, opts)) ??
           new Error(`${name} responded with HTTP ${response.status}: ${truncate(detail, 200)}`);
@@ -713,6 +718,22 @@ export async function fetchLocal(url: string, init: { signal?: AbortSignal } = {
  */
 export function modelServerRedirect(url: string): "manual" | "follow" {
   return classifyOpenAiCompatibleEndpoint("Model server", url).isLocal ? "manual" : "follow";
+}
+
+export function requireModelPromptTransport(name: string, url: string): void {
+  const target = URL.parse(url);
+  if (!target || target.username || target.password ||
+      (target.protocol !== "https:" && !classifyOpenAiCompatibleEndpoint(name, url).isLocal)) {
+    throw new Error(`${name} needs a valid HTTPS endpoint to send prompts off this device. Check the model server address and try again.`);
+  }
+}
+
+export function rejectModelPromptRedirect(response: Response, name: string, url: string): void {
+  if (response.status < 300 || response.status >= 400) return;
+  void response.body?.cancel().catch(() => undefined);
+  throw new Error(isRefusedRedirect(response, url)
+    ? redirectRefusedDetail(name, url)
+    : `${name} redirected the prompt request. Use the final HTTPS model server address and try again.`);
 }
 
 /** A model server on this device answered with a redirect, which was not followed. */

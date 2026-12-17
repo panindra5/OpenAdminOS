@@ -5,12 +5,50 @@ import { join } from "node:path";
 import { createServer, globalAgent as httpGlobalAgent, type Server } from "node:http";
 import { describe, it } from "node:test";
 import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync } from "node:zlib";
+import { createLemonadeLlm, createLmStudioLlm, createOllamaLlm } from "@openadminos/runtime";
 import { directFetch } from "./direct-fetch.js";
 
 import { AppStateStore } from "../state.js";
 import { embeddingModelState, pullEmbeddingModel } from "./embedding-model.js";
 import { loopbackTransport } from "./direct-fetch.js";
-import { EMBEDDING_QUERY_TIMEOUT_MS, loopbackEmbedQuery, loopbackEndpoints, ollamaEmbedQuery } from "./retrieval.js";
+import { EMBEDDING_QUERY_TIMEOUT_MS, fetchOnDeviceModel, loopbackEmbedQuery, loopbackEndpoints, ollamaEmbedQuery } from "./retrieval.js";
+
+it("delivers desktop model prompts through a reused loopback connection", async (t) => {
+  let connections = 0;
+  const received: unknown[] = [];
+  const server = createServer(async (request, response) => {
+    if (request.url?.endsWith("/models")) {
+      response.end(JSON.stringify({ data: [{ id: "m", labels: ["chat"] }] }));
+      return;
+    }
+    let body = "";
+    for await (const chunk of request) body += String(chunk);
+    received.push(JSON.parse(body).messages[0].content);
+    const payload = request.url === "/api/chat"
+      ? { model: "m", message: { content: "ok" }, done: true }
+      : { choices: [{ message: { content: "ok" } }] };
+    response.end(`${JSON.stringify(payload)}\n`);
+  });
+  server.on("connection", () => connections += 1);
+  await listen(server);
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  const endpoint = `http://localhost:${(server.address() as { port: number }).port}`;
+  const globalFetch = t.mock.method(globalThis, "fetch", async () => { throw new Error("Global transport used"); });
+
+  const options = { endpoint: `${endpoint}/v1`, defaultModel: "m", onDeviceFetch: fetchOnDeviceModel };
+  const models = [
+    createOllamaLlm({ ...options, endpoint, refreshModelFamily: false }),
+    createLmStudioLlm(options),
+    createLemonadeLlm(options),
+  ];
+  for (const llm of models) assert.equal((await llm.complete({ prompt: "fixture prompt" })).text, "ok");
+  assert.deepEqual(received, ["fixture prompt", "fixture prompt", "fixture prompt"]);
+  assert.equal(globalFetch.mock.callCount(), 0);
+  assert.equal(connections, 1);
+});
 
 /** An embedding server on this device that redirects every request to a second one, which counts what reaches it. */
 async function redirectingPair(): Promise<{ origin: string; hits: () => number; close: () => Promise<void> }> {

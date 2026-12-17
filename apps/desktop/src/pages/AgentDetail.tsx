@@ -3221,6 +3221,7 @@ const GRAPH_SCOPE_LABELS: Record<string, string> = {
   "Policy.Read.All": "Read policies",
   "SecurityEvents.Read.All": "Read security events",
   "User.Read.All": "Read users",
+  "User.RevokeSessions.All": "Revoke user sign-in sessions",
   "User.ReadWrite.All": "Read and write users",
 };
 

@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { TokenCacheStorage } from "@openadminos/runtime";
 
+import { atomicRename } from "./atomic-rename.js";
 import { DataFolderSealedError, dataFolderSealed } from "./data-folder-seal.js";
 
 export interface SafeStorageApi {
@@ -23,6 +25,16 @@ export class SecureStorageUnavailableError extends Error {
   }
 }
 
+export async function loadOsSafeStorage(): Promise<SafeStorageApi> {
+  const { app, safeStorage } = await import("electron");
+  if (process.platform === "darwin" && app.commandLine.hasSwitch("use-mock-keychain")) {
+    throw new SecureStorageUnavailableError(
+      "OpenAdminOS requires the macOS login keychain to access credentials. Restart without the --use-mock-keychain switch and try again.",
+    );
+  }
+  return safeStorage;
+}
+
 /**
  * MSAL token cache for the desktop process.
  *
@@ -40,12 +52,7 @@ export class SafeStorageTokenCacheStore implements TokenCacheStorage {
     private readonly filePath: string,
     options: SafeStorageTokenCacheStoreOptions = {},
   ) {
-    this.loadSafeStorage =
-      options.loadSafeStorage ??
-      (async () => {
-        const { safeStorage } = await import("electron");
-        return safeStorage;
-      });
+    this.loadSafeStorage = options.loadSafeStorage ?? loadOsSafeStorage;
     this.platform = options.platform ?? process.platform;
   }
 
@@ -58,6 +65,7 @@ export class SafeStorageTokenCacheStore implements TokenCacheStorage {
       return safeStorage.decryptString(encrypted);
     } catch (error) {
       if (isMissingFile(error)) return "";
+      if (error instanceof SecureStorageUnavailableError) throw error;
       if (isSafeStorageDecryptError(error)) {
         await this.clear();
         return "";
@@ -71,9 +79,20 @@ export class SafeStorageTokenCacheStore implements TokenCacheStorage {
     const safeStorage = await this.requireSafeStorage();
     const ciphertext = safeStorage.encryptString(plaintext);
     if (dataFolderSealed()) throw new DataFolderSealedError();
-    await mkdir(dirname(this.filePath), { recursive: true });
+    await mkdir(dirname(this.filePath), { recursive: true, mode: 0o700 });
     if (dataFolderSealed()) throw new DataFolderSealedError();
-    await writeFile(this.filePath, ciphertext, { mode: 0o600 });
+    const temporary = `${this.filePath}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, ciphertext, { mode: 0o600, flag: "wx" });
+      await atomicRename(temporary, this.filePath, {
+        platform: this.platform,
+        beforeAttempt() {
+          if (dataFolderSealed()) throw new DataFolderSealedError();
+        },
+      });
+    } finally {
+      if (!dataFolderSealed()) await rm(temporary, { force: true });
+    }
   }
 
   async clear(): Promise<void> {

@@ -79,6 +79,24 @@ export interface RunPersistedState {
   organizations?: OrganizationRecord[];
 }
 
+export const GRAPH_CONNECTION_CHANGED_COPY =
+  "The Microsoft sign-in for this organization changed. Start the agent again and review a fresh plan.";
+
+export function graphConnectionBinding(tenant: TenantRecord): string {
+  // Older connections have no generation ID. Their original sign-in record
+  // is stable and still distinguishes them from a reconnect.
+  return createHash("sha256").update(JSON.stringify([
+    tenant.id, tenant.connectionId, tenant.addedAt, tenant.homeAccountId,
+    tenant.appRegistration?.clientId, tenant.appRegistration?.authority,
+  ])).digest("hex");
+}
+
+export function assertGraphConnection(binding: string, tenant: TenantRecord | undefined): void {
+  if (!tenant || binding !== graphConnectionBinding(tenant)) {
+    throw new Error(GRAPH_CONNECTION_CHANGED_COPY);
+  }
+}
+
 export function scheduleModelDestination(
   state: Pick<RunPersistedState, "activeProviderId" | "activeModelByProviderId">,
   agent: Pick<AgentSummary, "preferredModel">,
@@ -149,7 +167,7 @@ export class LocalResetInProgressError extends OrganizationBoundaryError {
 export const TENANT_DISCONNECTING_COPY = TENANT_CLOSED_COPY;
 
 /**
- * What an action would send to the tenant, without the words around it.
+ * What an action would send to the tenant and any target identity the review depends on.
  * A Graph write sends its request. A retire acts on `metadata.deviceId`
  * only. Any other action without a request is applied from its
  * metadata, so all of it counts. Ids, labels and descriptions do not:
@@ -172,7 +190,12 @@ function writeEffectKey(action: WriteAction): string {
       }
     : null;
   if (action.kind === "graph-write") {
-    return stableStringify({ kind: action.kind, request });
+    // A session revocation addresses an object ID, but the admin reviews the
+    // sign-in name. A changed name needs fresh review even for the same ID.
+    const userPrincipalName = request?.method === "POST" && /^\/users\/[^/]+\/revokeSignInSessions$/i.test(request.path)
+      ? action.metadata?.userPrincipalName
+      : undefined;
+    return stableStringify({ kind: action.kind, request, userPrincipalName });
   }
   if (action.kind === "retire-managed-device") {
     return stableStringify({ kind: action.kind, deviceId: action.metadata?.deviceId ?? null });
@@ -376,6 +399,7 @@ export function gatewayRejectedCooldownCopy(clientName: string, minutesLeft: num
 /** How a run uses its Graph client: cancellation, sign-in, and what its writes are audited under. */
 export interface RunGraphExecution {
   signal: AbortSignal;
+  graphConnectionBinding?: string;
   allowInteractive: boolean;
   onAuthRequired(): Promise<void>;
   audit?: { runId: string; agentSlug: string; initiator: RunInitiator };
@@ -1050,6 +1074,9 @@ export class RunService {
         settings: agent.settings, personaId: options.office?.personaId, officeAssessment:options.officeContext?.assessmentKey })).digest("hex");
       if (options.retryOfRunId) queuedRun.retryOfRunId = options.retryOfRunId;
       if (pinnedTenantId) queuedRun.tenantId = pinnedTenantId;
+      if (runTenant && agent.mode === "write") {
+        queuedRun.graphConnectionBinding = graphConnectionBinding(runTenant);
+      }
       queuedRun.trigger = options.trigger ?? "manual";
       queuedRun.initiator = options.office ? "office" : queuedRun.trigger === "schedule" ? "schedule" : "person";
       if (options.office) queuedRun.office = options.office;
@@ -1531,6 +1558,15 @@ export class RunService {
         throw new Error(`Agent ${run.agentSlug} is not a write agent.`);
       }
 
+      const tenant = persisted.tenants.find((entry) => entry.id === run.tenantId);
+      if (run.graphConnectionBinding) {
+        assertGraphConnection(run.graphConnectionBinding, tenant);
+      } else if (tenant?.connectionId && Date.parse(tenant.addedAt) >= Date.parse(run.queuedAt)) {
+        // A plan persisted before binding was introduced can still be used
+        // through its original connection, but never after a recorded reconnect.
+        throw new Error(GRAPH_CONNECTION_CHANGED_COPY);
+      }
+
       const providers = await this.host.listProviders();
       const activeProvider =
         providers.find((provider) => provider.id === persisted.activeProviderId) ??
@@ -1546,6 +1582,7 @@ export class RunService {
       const confirmedAt = new Date().toISOString();
       const updated: RunRecord = {
         ...run,
+        ...(tenant ? { graphConnectionBinding: graphConnectionBinding(tenant) } : {}),
         status: "running",
         confirmedAt,
         startedAt: confirmedAt,
@@ -1663,6 +1700,7 @@ export class RunService {
   private executionOptions(run: RunRecord, signal: AbortSignal): RunGraphExecution {
     return {
       signal,
+      graphConnectionBinding: run.graphConnectionBinding,
       audit: { runId: run.id, agentSlug: run.agentSlug, initiator: runInitiator(run) },
       allowInteractive: run.trigger !== "schedule",
       onAuthRequired: async () => {

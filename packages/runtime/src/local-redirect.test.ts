@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 
 import { createLmStudioLlm, probeLmStudioLlm } from "./llm-lm-studio.js";
+import { createLemonadeLlm } from "./llm-lemonade.js";
 import { createOllamaLlm } from "./llm-ollama.js";
 import { modelServerRedirect } from "./llm-openai-compatible.js";
 
@@ -36,6 +37,28 @@ async function redirectingPair(status = 307): Promise<{ origin: string; hits: ()
 const listen = (server: Server) => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const close = (server: Server) => new Promise<void>((resolve) => server.close(() => resolve()));
 const port = (server: Server) => (server.address() as { port: number }).port;
+
+it("refuses off-device HTTP prompts before opening a connection", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("Unexpected network request");
+  });
+  for (const make of [createOllamaLlm, createLmStudioLlm, createLemonadeLlm]) {
+    const llm = make({ endpoint: "http://models.example.test/v1", defaultModel: "m" });
+    await assert.rejects(llm.complete({ prompt: "fixture prompt" }), /valid HTTPS endpoint/);
+    await assert.rejects(llm.stream({ prompt: "fixture prompt" })[Symbol.asyncIterator]().next(), /valid HTTPS endpoint/);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+it("refuses redirects from off-device HTTPS inference endpoints", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    assert.equal(init?.redirect, "manual");
+    return new Response(null, { status: 307, headers: { location: "http://other.example.test" } });
+  });
+  const llm = createLmStudioLlm({ endpoint: "https://models.example.test/v1", defaultModel: "m" });
+  await assert.rejects(llm.complete({ prompt: "fixture prompt" }), /Use the final HTTPS model server address/);
+  assert.equal(fetch.mock.callCount(), 1);
+});
 
 describe("a model server on this device never redirects a request elsewhere (PR #204 review round 5)", () => {
   it("does not follow redirects for loopback endpoints and keeps following them for others", () => {

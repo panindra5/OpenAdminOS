@@ -52,15 +52,7 @@ export {
 } from "./prompt-fit.js";
 export { parseOllamaLoadedContext, parseOllamaShow, readOllamaContextWindow } from "./ollama-context.js";
 
-import { createOllamaLlm, noopLlm, reasoningWithoutAnswerInChain } from "./llm-ollama.js";
-import { createCodexLlm, probeCodexLlm } from "./llm-codex.js";
-import { createClaudeCodeLlm, probeClaudeCodeLlm } from "./llm-claude-code.js";
-import { createLmStudioLlm, probeLmStudioLlm } from "./llm-lm-studio.js";
-import { createAzureOpenAiLlm, probeAzureOpenAi } from "./llm-azure-openai.js";
-import {
-  createAppleFoundationLlm,
-  probeAppleFoundationLlm,
-} from "./llm-apple-foundation.js";
+import { noopLlm, reasoningWithoutAnswerInChain } from "./llm-ollama.js";
 import {
   parseAgentTemplate,
   agentTemplateToModule,
@@ -427,7 +419,7 @@ export function effectiveAgentManifestIssue(
     return effectiveIssueEntry(agent, agentDir, error, source, undefined);
   }
   try {
-    parseAgentTemplate(sourceText);
+    registryManifestSummary(manifestPath, sourceText);
     return undefined;
   } catch (error) {
     return effectiveIssueEntry(agent, agentDir, error, source, sourceText);
@@ -1467,7 +1459,8 @@ function loadRegistrySummaryFromYaml(
   options: { absoluteRegistryPath?: boolean } = {},
 ): RegistryAgentSummary {
   // Throws on an invalid manifest; listAgentsInRoot records it per agent.
-  const manifest = parseAgentTemplate(readFileSync(join(agentPath, "manifest.yaml"), "utf8"));
+  const manifestPath = join(agentPath, "manifest.yaml");
+  const summary = registryManifestSummary(manifestPath, readFileSync(manifestPath, "utf8"));
 
   // User-authored agents (NL2Agent) sit outside the bundled `agents/`
   // tree, so a "agents/<slug>" relative path would be ambiguous or
@@ -1478,9 +1471,32 @@ function loadRegistrySummaryFromYaml(
     : relativeRegistryPath(agentPath);
 
   return {
-    ...agentTemplateToRegistrySummary(manifest),
+    ...structuredClone(summary),
     registryPath,
   };
+}
+
+const MAX_CACHED_REGISTRY_MANIFESTS = 128;
+const MAX_CACHED_MANIFEST_CHARS = 64 * 1024;
+const registryManifestCache = new Map<string, {
+  source: string;
+  summary: ReturnType<typeof agentTemplateToRegistrySummary>;
+}>();
+
+/** Listing only. Read the file each time and reuse validation only for identical text. */
+function registryManifestSummary(manifestPath: string, source: string): ReturnType<typeof agentTemplateToRegistrySummary> {
+  const cached = registryManifestCache.get(manifestPath);
+  if (cached) registryManifestCache.delete(manifestPath);
+  const summary = cached?.source === source
+    ? cached.summary
+    : agentTemplateToRegistrySummary(parseAgentTemplate(source));
+  if (source.length <= MAX_CACHED_MANIFEST_CHARS) {
+    registryManifestCache.set(manifestPath, { source, summary });
+    if (registryManifestCache.size > MAX_CACHED_REGISTRY_MANIFESTS) {
+      registryManifestCache.delete(registryManifestCache.keys().next().value!);
+    }
+  }
+  return summary;
 }
 
 function normalizeIsoDate(value: Date | string, fieldName: string): string {

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { PageBody, PageHeader } from "../components/AppShell";
-import { IconChevronDown, IconRefresh } from "../components/icons";
+import { IconChevronDown, IconRefresh, IconTrend } from "../components/icons";
 import { Modal, ModalHeader } from "../components/Modal";
 import { DeviceTile } from "../components/DeviceTile";
 import { DisconnectOrganizationDialog } from "../components/DisconnectOrganizationDialog";
@@ -28,6 +28,7 @@ import { Menu, StatusDot, Tabs, Tooltip, Button as UiButton } from "../component
 import { CONNECTIONS_COPY, ORGANIZATION_COPY, SERVICE_COPY, SETUP_COPY, promptsGoTo, providerDataLocation, providerDataLocationDetail, userFacingErrorReason } from "../copy";
 import { tenantRegistrationSummary, savedRegistrationName } from "../shared/app-registration";
 import { partShortLabel } from "../shared/agent-needs";
+import { AZURE_BILLING_PATH } from "../shared/azure-billing-route";
 import { reportDestinations, resultDestinations, targetlessDestinations } from "../shared/delivery-destinations";
 import {
   AVAILABLE_SERVICES,
@@ -1458,6 +1459,16 @@ export default function Connections() {
                     <section aria-labelledby="connections-services" className="mt-8">
                       <SectionHeading id="connections-services" title={CONNECTIONS_COPY.servicesHeading} body={CONNECTIONS_COPY.servicesBody} />
                       {tenant ? <MicrosoftGroup organization={organization} tenant={tenant} /> : null}
+                      {tenant && window.openAdminOS?.listAzureBillingAccounts ? (
+                        <div className="grid grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--color-border-soft)] py-3">
+                          <span className="svc-mark" data-size="lg" aria-hidden="true"><IconTrend /></span>
+                          <div className="min-w-0">
+                            <div className="text-base font-medium text-[var(--color-text)]">Azure Billing</div>
+                            <div className="text-sm text-[var(--color-text-muted)]">Invoices, spend and cost alerts</div>
+                          </div>
+                          <UiButton size="sm" variant="secondary" onClick={() => navigate(AZURE_BILLING_PATH)}>Open Azure Billing</UiButton>
+                        </div>
+                      ) : null}
                       <div className="mb-2 mt-6 flex flex-wrap items-center gap-x-3 gap-y-1">
                         <strong className="text-sm font-medium text-[var(--color-text)]">{CONNECTIONS_COPY.otherServicesHeading}</strong>
                         <span className="text-sm text-[var(--color-text-muted)]">{CONNECTIONS_COPY.otherServicesBody}</span>

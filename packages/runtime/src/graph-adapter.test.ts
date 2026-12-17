@@ -19,6 +19,7 @@ interface RecordedCall {
   method: string;
   headers: Record<string, string>;
   body: string | undefined;
+  redirect?: RequestInit["redirect"];
 }
 
 function jsonResponse(body: unknown, init?: ResponseInit): Response {
@@ -46,6 +47,7 @@ function mockFetch(
       method: (init?.method ?? "GET").toUpperCase(),
       headers,
       body: typeof init?.body === "string" ? init.body : undefined,
+      redirect: init?.redirect,
     });
     const next = responses[i++];
     if (!next) throw new Error(`mockFetch: no response queued for call ${i}`);
@@ -54,6 +56,19 @@ function mockFetch(
 }
 
 describe("createGraphAdapter", () => {
+  it("requires HTTPS before asking for a Microsoft Graph token", async () => {
+    let tokenReads = 0;
+    const calls: RecordedCall[] = [];
+    const adapter = createGraphAdapter({
+      baseUrl: "http://graph.microsoft.com/v1.0",
+      tokenProvider: async () => { tokenReads += 1; return "fixture-token"; },
+      fetchImpl: mockFetch([], calls),
+    });
+    await assert.rejects(adapter.request({ method: "GET", path: "/me" }), /Check your HTTPS settings/);
+    assert.equal(tokenReads, 0);
+    assert.deepEqual(calls, []);
+  });
+
   it("keeps granted MSAL scopes for opaque tokens and parses the full Graph code", async () => {
     const calls: RecordedCall[] = [];
     const adapter = createGraphAdapter({
@@ -101,6 +116,73 @@ describe("createGraphAdapter", () => {
     await adapter.request({ method: "GET", path: "/me" });
 
     assert.equal(calls[0]?.headers["authorization"], "Bearer token-abc");
+  });
+
+  it("refuses caller-supplied credentials before acquiring a token", async () => {
+    const calls: RecordedCall[] = [];
+    let tokenReads = 0;
+    const adapter = createGraphAdapter({
+      tokenProvider: async () => { tokenReads += 1; return "test-token"; },
+      fetchImpl: mockFetch([], calls),
+    });
+    for (const name of ["Authorization", "Proxy-Authorization", "Cookie", "HOST"]) {
+      await assert.rejects(adapter.request({ method: "GET", path: "/me", headers: { [name]: "test" } }),
+        /manages Graph credentials and the destination/);
+    }
+    assert.equal(tokenReads, 0);
+    assert.deepEqual(calls, []);
+  });
+
+  it("stops at a Graph redirect without displaying the redirect destination", async () => {
+    const calls: RecordedCall[] = [];
+    const adapter = createGraphAdapter({
+      tokenProvider: async () => "test-token",
+      fetchImpl: mockFetch([new Response("temporary-url", { status: 307, headers: { location: "https://example.test/temporary-url" } })], calls),
+    });
+    await assert.rejects(adapter.request({ method: "GET", path: "/me" }), (error: Error) => {
+      assert.match(error.message, /returned a redirect \(HTTP 307\)/);
+      assert.doesNotMatch(error.message, /temporary-url/);
+      return true;
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.redirect, "manual");
+  });
+
+  it("follows same-origin paging and validates every link before acquiring a token", async () => {
+    const calls: RecordedCall[] = [];
+    let tokenReads = 0;
+    const firstPage = "https://graph.microsoft.com/beta/deviceManagement/managedDevices";
+    const nextPage = `${firstPage}?$skiptoken=example`;
+    const adapter = createGraphAdapter({
+      tokenProvider: async () => { tokenReads += 1; return "test-token"; },
+      fetchImpl: mockFetch([
+        jsonResponse({ value: [], "@odata.nextLink": nextPage }),
+        jsonResponse({ value: [], "@odata.nextLink": "https://example.test/continuation" }),
+      ], calls),
+    });
+    await assert.rejects(adapter.listManagedDevices(), (error: Error) => {
+      assert.match(error.message, /outside the configured Microsoft Graph destination/);
+      assert.doesNotMatch(error.message, /example\.test/);
+      return true;
+    });
+    assert.equal(tokenReads, 2);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1]?.url, nextPage);
+    assert.equal(calls[1]?.headers.authorization, "Bearer test-token");
+  });
+
+  it("returns a Graph write response without recording its contents in the run log", async () => {
+    const logs: unknown[] = [];
+    const result = { id: "test-object", secretText: "example-only-credential" };
+    const adapter = createGraphAdapter({
+      tokenProvider: async () => "test-token",
+      unauditedWrites: true,
+      fetchImpl: mockFetch([jsonResponse(result)], []),
+      log: (...entry) => logs.push(entry),
+    });
+    assert.deepEqual(await adapter.request({ method: "POST", path: "/applications/test-object/addPassword" }), result);
+    assert.match(JSON.stringify(logs), /200/);
+    assert.doesNotMatch(JSON.stringify(logs), /example-only-credential/);
   });
 
   it("rejects paths that do not start with '/'", async () => {
@@ -706,6 +788,13 @@ describe("isGraphHost", () => {
 });
 
 describe("auditGraphWritesFetch", () => {
+  it("refuses an HTTP Graph connector request before dispatch", async () => {
+    const calls: RecordedCall[] = [];
+    const audited = auditGraphWritesFetch(mockFetch([], calls), recordingSink([]));
+    await assert.rejects(audited("http://graph.microsoft.com/v1.0/me"), /require HTTPS/);
+    assert.deepEqual(calls, []);
+  });
+
   function recordingSink(events: Array<Record<string, unknown>>, options: { failAttempted?: boolean } = {}): GraphWriteAuditSink {
     return {
       attempted: async (attempt) => {
@@ -718,7 +807,7 @@ describe("auditGraphWritesFetch", () => {
     };
   }
 
-  it("records a Graph write before it is sent and its result after, and passes reads and other hosts through", async () => {
+  it("records Graph writes and keeps redirect policy local to Graph requests", async () => {
     const events: Array<Record<string, unknown>> = [];
     const calls: RecordedCall[] = [];
     const audited = auditGraphWritesFetch(
@@ -734,6 +823,7 @@ describe("auditGraphWritesFetch", () => {
     await audited("https://graph.microsoft.com/beta/me", { method: "GET" });
     await audited("https://slack.com/api/chat.postMessage", { method: "POST", body: "{}" });
     assert.equal(calls.length, 3);
+    assert.deepEqual(calls.map((call) => call.redirect), ["manual", "manual", undefined]);
     assert.equal(events.length, 2);
     const [attempted, result] = events;
     assert.deepEqual(attempted, {
@@ -747,6 +837,20 @@ describe("auditGraphWritesFetch", () => {
     assert.equal(result?.status, 202);
     assert.equal(result?.requestId, "req-1");
     assert.equal(result?.attempts, 1);
+  });
+
+  it("records a redirected connector write as failed without following it", async () => {
+    const events: Array<Record<string, unknown>> = [];
+    const calls: RecordedCall[] = [];
+    const audited = auditGraphWritesFetch(
+      mockFetch([new Response(null, { status: 307, headers: { location: "https://example.test/report" } })], calls),
+      recordingSink(events),
+    );
+    await assert.rejects(audited("https://graph.microsoft.com/beta/me/sendMail", { method: "POST", body: "{}" }), /returned a redirect/);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.redirect, "manual");
+    assert.equal(events[1]?.status, 307);
+    assert.equal(events[1]?.outcome, "failed");
   });
 
   it("records a write to the fully qualified Graph host with a trailing dot", async () => {

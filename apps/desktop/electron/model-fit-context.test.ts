@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { readModelFitContextWindow } from "./model-fit-context.js";
+import { loopbackTransport } from "./retrieval/direct-fetch.js";
 
 it("reads a pinned or maximum Ollama window via /api/show without sending any prompt", async (t) => {
-  const fetch = t.mock.method(globalThis, "fetch", async (input: URL | RequestInfo, init?: RequestInit) => {
+  const respond = async (input: URL | RequestInfo, init?: RequestInit) => {
     assert.equal(init?.redirect, "manual");
     if (String(input) === "http://127.0.0.1:11434/api/tags") {
       return Response.json({ models: [
@@ -19,7 +20,9 @@ it("reads a pinned or maximum Ollama window via /api/show without sending any pr
       model_info: { "general.architecture": "qwen", "qwen.context_length": 65536 },
       parameters: model === "pinned" ? "num_ctx 16384" : "",
     });
-  });
+  };
+  const fetch = t.mock.method(globalThis, "fetch", respond);
+  const direct = t.mock.method(loopbackTransport, "fetch", respond);
   const endpoint = "http://127.0.0.1:11434";
   assert.equal(await readModelFitContextWindow("ollama", "pinned", endpoint), 16384);
   assert.equal(await readModelFitContextWindow("ollama", "unpinned", endpoint), 65536);
@@ -28,7 +31,8 @@ it("reads a pinned or maximum Ollama window via /api/show without sending any pr
   assert.equal(await readModelFitContextWindow("ollama", "remote:cloud", endpoint), undefined);
   assert.equal(await readModelFitContextWindow("ollama", "unlisted", endpoint), undefined);
   assert.equal(fetch.mock.calls.filter(({ arguments: [url] }) => String(url).endsWith("/api/show")).length, 2);
-  assert.equal(fetch.mock.callCount(), 6);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(direct.mock.callCount(), 4);
 });
 
 it("reads the loaded LM Studio window and listed Lemonade context without loading a model", async (t) => {
